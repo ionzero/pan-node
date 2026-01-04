@@ -1,5 +1,5 @@
 // utils/log.js
-const winston = require('winston');
+import winston from 'winston';
 
 const customLevels = {
   levels: {
@@ -24,7 +24,7 @@ winston.addColors(customLevels.colors);
 
 let loggerInstance = null;
 
-const log = {};
+export const log = {};
 
 // Initialize with console fallback
 for (const level of Object.keys(customLevels.levels)) {
@@ -34,7 +34,7 @@ for (const level of Object.keys(customLevels.levels)) {
   };
 }
 
-function initializeLogger(config = {}) {
+export function initializeLogger(config = {}) {
   const logLevel = config.log_level || 'info';
 
   const autoFormat = winston.format((info) => {
@@ -67,14 +67,14 @@ function initializeLogger(config = {}) {
   }
 }
 
-function getLogger() {
+export function getLogger() {
   if (!loggerInstance) {
     throw new Error('Logger not initialized. Call initializeLogger(config) before use.');
   }
   return loggerInstance;
 }
 
-function log_scrub(data) {
+export function log_scrub(data) {
     let result;
     try {
         if (typeof data == 'undefined' || data === null) {
@@ -89,7 +89,7 @@ function log_scrub(data) {
     return result;
 }
 
-module.exports = {
+export default {
   initializeLogger,
   getLogger,
   log,

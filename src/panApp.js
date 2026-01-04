@@ -1,26 +1,26 @@
 // panApp.js
-const peerStatus = require('./peer/peerStatus');
+import peerStatus from './peer/peerStatus.js';
 
 const pan = {};
 
-function getNodeId() {
+export function getNodeId() {
     return peerStatus.getNodeId();
 }
 
-function setSubsystem(name, instance) {
+export function setSubsystem(name, instance) {
   //console.log('setting ', name, instance);
   pan[name] = instance;
 }
 
-function use(name) {
+export function use(name) {
   return pan[name];
 }
 
-function getAll() {
+export function getAll() {
   return pan;
 }
 
-module.exports = {
+export default {
   setSubsystem,
   use,
   getAll,

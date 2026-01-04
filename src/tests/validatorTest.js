@@ -1,10 +1,10 @@
 // tests/validatorTest.js
-const assert = require('assert');
+import assert from 'assert';
 
-const {
+import {
     validateIncomingAgentMessage,
     validateIncomingPeerMessage
-} = require('../utils/validators.js'); // Adjust path as needed
+} from '../utils/validators.js'; // Adjust path as needed
 
 const localNodeId = '12345678-1234-1234-1234-1234567890ab'; // Fake local nodeId for tests
 

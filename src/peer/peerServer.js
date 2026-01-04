@@ -10,21 +10,21 @@
  * - Exposes session nonce, status, and shutdown capabilities.
  */
 
-const WebSocket = require('ws');
-const jwt = require('jsonwebtoken');
-const { PeerConnection } = require('./peerConnection');
-const { AgentConnection } = require('./agentConnection');
-const { log } = require('../utils/log');
-const panApp = require('../panApp');
-const uuid = require('uuid');
-const { getTrustValidator } = require('../node/vouchsafeTrust');
-const { rawSendControl, rawSendError } = require('../agent/panConnection');
+import { WebSocketServer } from 'ws';
+import jwt from 'jsonwebtoken';
+import { v4 as uuidv4 } from 'uuid';
+import PeerConnection from './peerConnection.js';
+import AgentConnection from './agentConnection.js';
+import { log } from '../utils/log.js';
+import panApp from '../panApp.js';
+import { getTrustValidator } from '../node/vouchsafeTrust.js';
+import { rawSendControl, rawSendError } from '../agent/panConnection.js';
 
-const {
+import {
     isValidBaseFields,
     validatePeerMessage,
     validateAgentMessage
-} = require('../utils/validators');
+} from '../utils/validators.js';
 
 const DEFAULT_PEER_PORT = 5874;
 
@@ -32,7 +32,7 @@ let wss = null;
 
 let portInUse = null;
 
-let sessionNonce = uuid.v4();
+let sessionNonce = uuidv4();
 
 let peerTrustValidator;
 
@@ -47,7 +47,7 @@ function getSessionNonce() {
  * Regenerates the session nonce.
  */
 function regenerateSessionNonce() {
-    sessionNonce = uuid.v4();
+    sessionNonce = uuidv4();
 }
 
 /**
@@ -232,7 +232,7 @@ async function handleConnection(ws) {
  * @param {object} config - Optional configuration object (e.g. custom port).
  * @returns {Promise<object>} - API functions for shutdown, status, and session nonce.
  */
-async function initialize(config = {}) {
+export async function initialize(config = {}) {
     const port = config.port || DEFAULT_PEER_PORT;
 
     if (typeof config.trusted_peers_config_file != 'string') {
@@ -251,7 +251,7 @@ async function initialize(config = {}) {
             return;
         }
 
-        wss = new WebSocket.Server({ port });
+        wss = new WebSocketServer({ port });
 
         wss.on('connection', handleConnection);
 
@@ -316,6 +316,6 @@ function getStatus() {
     };
 }
 
-module.exports = {
-    initialize
+export default {
+  initialize
 };

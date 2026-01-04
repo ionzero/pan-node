@@ -16,7 +16,7 @@ const MAX_MSG_TYPES = 100;
  * @param {object} config - Optional config (unused currently).
  * @returns {object} Group manager interface
  */
-async function initialize(config = {}) {
+export async function initialize(config = {}) {
   const groups = new Map(); // groupId → msgType → Set(connIds)
 
   const agentSubscriptions = new Map(); // connId → groupId → Set(msgTypes)
@@ -62,7 +62,7 @@ async function initialize(config = {}) {
     });
 
     if (existingTypes.size > MAX_MSG_TYPES) {
-      throw new Error('Exceeded max 100 msg_types for this agent in this group');
+      throw new Error('Exceeded max ' + MAX_MSG_TYPES + ' msg_types for this agent in this group');
     }
   };
 
@@ -159,4 +159,6 @@ async function initialize(config = {}) {
   };
 }
 
-module.exports = { initialize };
+export default { 
+  initialize 
+};

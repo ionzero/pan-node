@@ -10,8 +10,8 @@
  * - Track and limit malformed message errors
  */
 
-const uuid = require('uuid');
-const { log } = require('../utils/log');
+import { v4 as uuidv4 } from 'uuid';
+import { log } from '../utils/log.js';
 
 /**
  * Sends a control message over a raw WebSocket connection.
@@ -20,16 +20,15 @@ const { log } = require('../utils/log');
  * @param {object} data - Payload with msg_type and optional msg_id
  * @param {object} original - Original message for context (optional)
  */
-function rawSendControl(ws, data, original = {}) {
+export function rawSendControl(ws, data) {
     let new_msg = {
         ...data,
         type: "control",
         msg_type: data.msg_type,
-        in_response_to: original.msg_id || undefined,
     };
 
     if (!new_msg.msg_id) {
-        new_msg.msg_id = uuid.v4();
+        new_msg.msg_id = uuidv4();
     }
 
     log.verbose("Sending Data:", new_msg);
@@ -44,7 +43,7 @@ function rawSendControl(ws, data, original = {}) {
  * @param {object} error - Error object with type and message
  * @param {object} original - Original message for context (optional)
  */
-function rawSendError(ws, error, original = {}) {
+export function rawSendError(ws, error, original = {}) {
     let errorPayload = { ...error };
 
     delete errorPayload.type;
@@ -68,8 +67,8 @@ function rawSendError(ws, error, original = {}) {
  * @param {string} name - Agent or node name (used for logging/identity)
  * @returns {object} PAN connection instance
  */
-function createPanConnection(ws, type, name) {
-    const id = uuid.v4();
+export function createPanConnection(ws, type, name) {
+    const id = uuidv4();
 
     const conn = {
         id,
@@ -84,7 +83,7 @@ function createPanConnection(ws, type, name) {
          */
         send(data) {
             if (!data.msg_id) {
-                data.msg_id = uuid.v4();
+                data.msg_id = uuidv4();
             }
 
             log.verbose("Sending Data:", data);
@@ -106,24 +105,6 @@ function createPanConnection(ws, type, name) {
             return rawSendError(this.ws, error, original);
         },
 
-        /**
-         * Responds to a specific message with a new message of a given type.
-         *
-         * @param {object} msg - The incoming message being responded to
-         * @param {string} type - The type of the outgoing response
-         * @param {object} payload - The content of the response
-         */
-        respondTo(msg, type, payload) {
-            let response = {
-                type,
-                in_response_to: msg.msg_id,
-                payload
-            };
-
-            log.verbose('responding to ' + msg.msg_id, response);
-
-            this.ws.send(JSON.stringify(response));
-        },
 
         /**
          * Replaces the current WebSocket with a new one (used on resume).
@@ -165,7 +146,7 @@ function createPanConnection(ws, type, name) {
     return conn;
 }
 
-module.exports = { 
+export default { 
     createPanConnection,
     rawSendControl,
     rawSendError

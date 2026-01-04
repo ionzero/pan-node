@@ -9,12 +9,12 @@
  * - Includes placeholders for future routing and handshake logic.
  */
 
-const { v4: uuidv4, v5: uuidv5, validate: isUuid } = require('uuid');
-const fs = require('fs');
-const path = require('path');
-const panApp = require('../panApp');
-const peerStatus = require('./peerStatus');
-const { log } = require('../utils/log');
+import { v4 as uuidv4, v5 as uuidv5, validate as isUuid } from 'uuid';
+import fs from 'fs';
+import path from 'path';
+import panApp from '../panApp.js';
+import peerStatus from './peerStatus.js';
+import { log } from '../utils/log.js';
 
 const PAN_ROOT_ID = "219dd24f-63c4-5e35-b886-da1b21ecc0e0";
 
@@ -50,7 +50,7 @@ function persistNodeId() {
  * @param {object} config - Configuration options for persistence and ID generation.
  * @returns {object} API functions (getNodeId, maybeChangeNodeId, shutdown, etc.)
  */
-async function initialize(config = {}) {
+export async function initialize(config = {}) {
   persistPath = path.resolve(config.persist_path || 'persisted_node_id.txt');
 
   const crashOnCorrupt = config.crash_on_corrupt === true;
@@ -157,4 +157,6 @@ async function initialize(config = {}) {
   };
 }
 
-module.exports = { initialize };
+export default { 
+  initialize 
+};

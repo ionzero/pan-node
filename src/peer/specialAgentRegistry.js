@@ -8,7 +8,7 @@
  * Agents can be queried by ID or by supported capability.
  */
 
-function initialize(config = {}) {
+export function initialize(config = {}) {
     const agents = new Map();
 
     /**
@@ -110,6 +110,6 @@ function initialize(config = {}) {
     };
 }
 
-module.exports = {
+export default {
     initialize
 };

@@ -1,7 +1,7 @@
-const { validateIncomingPeerMessage } = require('../utils/validators');
-const { log } = require('../utils/log');
+import { validateIncomingPeerMessage } from '../utils/validators.js';
+import { log } from '../utils/log.js';
 
-class PeerConnection {
+export default class PeerConnection {
     constructor(ws, nodeId, router, details) {
         this.ws = ws;
         this.nodeId = nodeId;
@@ -45,6 +45,4 @@ class PeerConnection {
         }
     }
 }
-
-module.exports = { PeerConnection };
 

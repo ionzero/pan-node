@@ -10,10 +10,10 @@
  * validated via Vouchsafe tokens — this file will serve as the dispatcher.
  */
 
-const uuid = require('uuid');
-const jwt = require('jsonwebtoken');
-const { log } = require('../utils/log');
-const { getTrustValidator } = require('./vouchsafeTrust');
+import { v4 as uuidv4 } from 'uuid';
+import jwt from 'jsonwebtoken';
+import { log } from '../utils/log.js';
+import { getTrustValidator } from './vouchsafeTrust.js';
 // import { relayAuthToAgent } from './relayAgent.js'; // Future: enable dynamic dispatch to an auth agent
 
 const pendingAuthRequests = new Map(); // auth_request_id → { callback, tries }
@@ -40,7 +40,7 @@ let methods = {};
  * @param {object} userConfig - Optional override for default settings.
  * @returns {object} API for submitting authentication requests.
  */
-async function initialize(userConfig = {}) {
+export async function initialize(userConfig = {}) {
     config = {
         ...config,
         ...userConfig
@@ -56,7 +56,7 @@ async function initialize(userConfig = {}) {
     };
 }
 
-async function shutdown() {
+export async function shutdown() {
     log.info('[agentAuthManager] Shutting Down')
     // clean up connect timeouts on shutdown
     Object.keys(pendingConnectTimeouts).forEach((timeout) => {
@@ -71,8 +71,8 @@ async function shutdown() {
  * @param {object} authPayload - Data provided by the client for authentication.
  * @param {function} callback - Called with auth result (success or failure).
  */
-function submitAuthRequest(authPayload, callback) {
-    const authRequestId = uuid.v4();
+export function submitAuthRequest(authPayload, callback) {
+    const authRequestId = uuidv4();
 
     pendingAuthRequests.set(authRequestId, {
         callback,
@@ -174,7 +174,7 @@ function finishAuthRequest(authRequestId, result) {
  *
  * @param {object} msg - The relay message from the auth agent.
  */
-function handleAuthAgentReply(msg) {
+export function handleAuthAgentReply(msg) {
     const { auth_request_id, success, node_id, conn_id, auth_key } = msg.payload;
 
     finishAuthRequest(auth_request_id, {
@@ -277,12 +277,12 @@ async function performLocalAuth(authPayload, methodConfig) {
  * @param {object} authPayload
  * @param {object} methodConfig
  */
-async function relayAuthToAgent(authRequestId, authPayload, methodConfig) {
+export async function relayAuthToAgent(authRequestId, authPayload, methodConfig) {
     // TODO: Implement actual agent relay logic for Vouchsafe verification
     throw new Error('No agent available');
 }
 
-module.exports = { 
+export default { 
     initialize,
     shutdown,
     submitAuthRequest,

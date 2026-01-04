@@ -11,10 +11,10 @@
 //   - validateIncomingPeerMessage(msg)
 // - These return `true` (valid) or `false` (invalid)
 // - If invalid, immediately close the connection.
-const { log } = require('./log');
-const constants = require('../constants/constants');
+import { log } from './log.js';
+import constants from '../constants/constants.js';
 
-const VALID_MSG_TYPE = /^[\w.@]+$/u;
+const VALID_MSG_TYPE = /^[\w\-.@]+$/u;
 
 const MAX_TTL = 255;
 const MIN_TTL = 0;
@@ -25,10 +25,10 @@ const MIN_AGENT_TTL = 0;
 const EXTENDED_GROUP_ID_LENGTH = 73; // node_id (36) + ":" (1) + uuid (36)
 
 const FORCE_DEBUGGING = true;
-
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 // Ultra-fast "looks like a UUID" checker
-function isFastUuid(str) {
+export function isFastUuid(str) {
     return typeof str === 'string' &&
            str.length === 36 &&
            str[8] === '-' &&
@@ -40,7 +40,7 @@ function isFastUuid(str) {
 // --- Universal basic field validation ---
 // This is meant to do a basic validation on a packet and fail
 // as quickly as possible with as little overhead as possible.
-function isValidBaseFields(msg, { isAgent = false } = {}) {
+export function isValidBaseFields(msg, { isAgent = false } = {}) {
     //log.verbose = log.warn;
     FORCE_DEBUGGING && log.verbose('msg check');
     if (typeof msg !== 'object' || msg === null) return false;
@@ -56,6 +56,7 @@ function isValidBaseFields(msg, { isAgent = false } = {}) {
     if (typeof msg.msg_type !== 'string' || msg.msg_type.length > 64 || !VALID_MSG_TYPE.test(msg.msg_type)) return false;
     FORCE_DEBUGGING && log.verbose('msg payload check');
     if (typeof msg.payload !== 'object' || msg.payload === null) return false;
+    log.verbose('foo')
 
     FORCE_DEBUGGING && log.verbose('msg ttl check');
     const ttl = Number(msg.ttl);
@@ -68,7 +69,7 @@ function isValidBaseFields(msg, { isAgent = false } = {}) {
 }
 
 // --- Agent-specific validation ---
-function validateAgentMessage(msg) {
+export function validateAgentMessage(msg) {
     if (!constants.VALID_AGENT_MESSAGE_TYPES.includes(msg.type)) return false;
 
     switch (msg.type) {
@@ -90,7 +91,7 @@ function validateAgentMessage(msg) {
 }
 
 // --- Special agent-specific validation ---
-function validateSpecialAgentMessage(msg, localNodeId) {
+export function validateSpecialAgentMessage(msg, localNodeId) {
     if (!constants.VALID_AGENT_MESSAGE_TYPES.includes(msg.type)) return false;
 
     switch (msg.type) {
@@ -113,7 +114,7 @@ function validateSpecialAgentMessage(msg, localNodeId) {
 }
 
 // --- Peer-specific validation ---
-function validatePeerMessage(msg) {
+export function validatePeerMessage(msg) {
     if (!constants.VALID_PEER_MESSAGE_TYPES.includes(msg.type)) return false;
 
     // No extra peer fields beyond base validation at this time
@@ -122,22 +123,22 @@ function validatePeerMessage(msg) {
 
 // --- Public functions for fast validation of incoming messages ---
 
-function validateIncomingAgentMessage(msg) {
+export function validateIncomingAgentMessage(msg) {
     return isValidBaseFields(msg, { isAgent: false }) &&
            validateAgentMessage(msg);
 }
 
-function validateIncomingSpecialAgentMessage(msg, localNodeId) {
+export function validateIncomingSpecialAgentMessage(msg, localNodeId) {
     return isValidBaseFields(msg, { isAgent: true }) &&
            validateAgentMessage(msg, localNodeId);
 }
 
-function validateIncomingPeerMessage(msg) {
+export function validateIncomingPeerMessage(msg) {
     return isValidBaseFields(msg, { isAgent: false }) &&
            validatePeerMessage(msg);
 }
 
-module.exports = {
+export default {
     isFastUuid,
     isValidBaseFields,
     validateAgentMessage,

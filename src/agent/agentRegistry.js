@@ -11,8 +11,8 @@
  * as well as a shutdown method to clear the registry.
  */
 
-const panApp = require('../panApp');
-const crypto = require('crypto');
+import panApp from '../panApp.js';
+import crypto from 'crypto';
 
 /**
  * Initializes the agent registry.
@@ -20,7 +20,7 @@ const crypto = require('crypto');
  * @param {object} config - Optional configuration (unused here).
  * @returns {object} API for interacting with the registry.
  */
-async function initialize(config = {}) {
+export async function initialize(config = {}) {
   const agents = new Map();
 
   const sessions = new Map();
@@ -111,4 +111,7 @@ async function initialize(config = {}) {
   };
 }
 
-module.exports = { initialize };
+export default { 
+  initialize 
+};
+

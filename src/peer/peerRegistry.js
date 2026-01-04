@@ -10,7 +10,7 @@
  * TODO: Replace shared secret handling with Vouchsafe identity-based auth.
  */
 
-function initialize(config = {}) {
+export function initialize(config = {}) {
     const peers = new Map();
 
     /**
@@ -54,6 +54,6 @@ function initialize(config = {}) {
     };
 }
 
-module.exports = {
+export default {
     initialize
 };

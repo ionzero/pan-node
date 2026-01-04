@@ -1,8 +1,8 @@
-const { validateIncomingAgentMessage } = require('../utils/validators');
-const { log } = require('../utils/log');
-const panApp = require('../panApp');
+import { validateIncomingAgentMessage } from '../utils/validators.js';
+import { log } from '../utils/log.js';
+import panApp from '../panApp.js';
 
-class AgentConnection {
+export default class AgentConnection {
     constructor(ws, agentId, agentType, capabilities) {
         this.ws = ws;
         this.agentId = agentId;
@@ -66,5 +66,4 @@ class AgentConnection {
     }
 }
 
-module.exports = { AgentConnection };
 

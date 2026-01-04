@@ -1,7 +1,7 @@
 // utils/jwt.js
-const jwt = require('jsonwebtoken');
+import jwt from 'jsonwebtoken';
 
-function verifyNetworkJWT(token, jwt_config) {
+export function verifyNetworkJWT(token, jwt_config) {
     try {
         let decoded = jwt.verify(token, jwt_config.secret, {
             audience: jwt_config.jwt_audience,
@@ -18,6 +18,6 @@ function verifyNetworkJWT(token, jwt_config) {
     }
 }
 
-module.exports = {
+export default {
     verifyNetworkJWT,
 };

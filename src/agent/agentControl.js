@@ -1,9 +1,9 @@
 // node/agentControl.js
-const panApp = require('../panApp');
-const { validateAgentMessage } = require('../utils/validators');
-const { validate: isUuid } = require('uuid');
-const nodeMessages = require('../utils/nodeMessages');
-const { log } = require('../utils/log');
+import panApp from '../panApp.js';
+import { validateAgentMessage } from '../utils/validators.js';
+import { validate as isUuid } from 'uuid';
+import nodeMessages from '../utils/nodeMessages.js';
+import { log } from '../utils/log.js';
 
 // --- Message Handlers ---
 function handleJoinGroup(conn, msg) {
@@ -118,7 +118,7 @@ function handleDisconnect(conn, msg) {
     conn.ws.close(); // triggers `ws.on('close')` but it's now a no-op
 }
 
-function cleanupAgent(conn) {
+export function cleanupAgent(conn) {
     const groupManager = panApp.use('groupManager');
     const agentRegistry = panApp.use('agentRegistry');
     log.info(`Cleaning up after agent ${conn.id}`);
@@ -127,7 +127,7 @@ function cleanupAgent(conn) {
     agentRegistry.unregisterAgent(conn.id);
 }
 
-function processControl(conn, msg) {
+export function processControl(conn, msg) {
     switch(msg.msg_type) {
         case 'join_group':
             handleJoinGroup(conn, msg);
@@ -149,7 +149,7 @@ function processControl(conn, msg) {
 
 // --- Entry Point ---
 
-module.exports = {
+export default {
     processControl,
     cleanupAgent
 }

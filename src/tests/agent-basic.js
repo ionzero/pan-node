@@ -1,12 +1,12 @@
-const assert = require('assert');
-const WebSocket = require('ws');
-const { startNode, stopNode } = require('../main.js');
-const {
+import assert from 'assert';
+import WebSocket from 'ws';
+import uuid from 'uuid';
+import { startNode, stopNode } from '../main.js.js';
+import {
     createVouchsafeIdentity,
     createAttestation,
-} = require('vouchsafe');
+} from 'vouchsafe.js';
 
-const uuid = require('uuid');
 const NULL_ID = '00000000-0000-0000-0000-000000000000';
 
 const TEST_PEER_PORT = 5874;

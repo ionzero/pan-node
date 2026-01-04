@@ -7,27 +7,30 @@
  * to the appropriate agentRouter or node handler.
  */
 
-const { createServer } = require('http');
-const WebSocket = require('ws');
-const fs = require('fs');
-const JSON5 = require('json5');
-const jwt = require('../utils/jwt');
-const uuid = require('uuid');
-const { log, log_scrub } = require('../utils/log');
-const { cleanupAgent } = require('./agentControl');
-const handleNodeMessage = require('../utils/nodeMessages');
-const { createPanConnection, rawSendControl, rawSendError } = require('./panConnection');
-const panApp = require('../panApp');
-const { createAttestation, validateVouchToken } = require('vouchsafe');
+import { createServer } from 'http';
+import { WebSocketServer } from 'ws';
+import fs from 'fs';
+import JSON5 from 'json5';
+import jwt from '../utils/jwt.js';
+import { v4 as uuidv4 } from 'uuid';
+import { log, log_scrub } from '../utils/log.js';
+import { cleanupAgent } from './agentControl.js';
+import handleNodeMessage from '../utils/nodeMessages.js';
+import { encodePacket, decodePacket } from '../utils/transportEncoding.js';
+import { createPanConnection, rawSendControl, rawSendError } from './panConnection.js';
+import panApp from '../panApp.js';
+import { createAttestation, validateVouchToken } from 'vouchsafe';
+import { validateIncomingAgentMessage } from '../utils/validators.js';
+import spamProtector from '../utils/spamProtector.js';
 
 const DEFAULT_AGENT_PORT = 5295;
 const MAX_MESSAGE_BYTES = 61440; // 60KB safe limit for JSON messages
 const cleanupTimeouts = new Map();
-const { validateIncomingAgentMessage } = require('../utils/validators');
-const spamProtector = require('../utils/spamProtector');
 const ACTIVE_SOCKETS = {};
 const PENDING_SOCKETS = {};
+
 let get_server_identity;
+
 let set_server_identity = function (identity) {
     let AGENT_SERVER_IDENTITY = identity;
     
@@ -53,12 +56,13 @@ function handleWebSocket(ws, req, config) {
   const MAX_ERRORS_BEFORE_DISCONNECT = spamConfig.disconnect_threshold ?? 5;
 
   let now = Date.now();
-  ws.socket_id = uuid.v4();
+  ws.socket_id = uuidv4();
   // add this socket to our active socket list
   PENDING_SOCKETS[ws.socket_id] = ws;
 
   ws.lastErrorTimestamp = now;
   ws.connectTimestamp = now;
+  ws.heloDeadline = now + ((config.connect_timeout || 3) * 1000);
   ws.msg_errors = 0;
   ws.conn_id = 'unknown';
 
@@ -70,6 +74,7 @@ function handleWebSocket(ws, req, config) {
     const now = Date.now();
     const spamResult = spamProtector.track(ws, spamConfig);
     const nodeId = panApp.getNodeId();
+    console.log('packet-length: ', msgBuffer.length);
 
     // --- Spam check ---
     if (spamResult.violation) {
@@ -165,11 +170,12 @@ function handleWebSocket(ws, req, config) {
                     }
                 });
                 ws.helo = true;
+                ws.authDeadline = now + ((config.auth_timeout || 10) * 1000);
                 return;
             } else {
                 // no messages allowed until after helo is sent. Close connection.
                 log.warn(`Agent message received prior to helo. ${log_scrub(msg.type)}.${log_scrub(msg.msg_type)}`);
-                return ws.close(); 
+                return ws.close();
             }
         } 
         // if we are here, we're past helo, so we can accept an auth call.
@@ -213,7 +219,7 @@ function handleWebSocket(ws, req, config) {
                         payload: {
                             message: 'Invalid resume credentials' 
                         }
-                    }, msg);
+                    });
 
                     return ws.close();
                 } 
@@ -255,7 +261,7 @@ function handleWebSocket(ws, req, config) {
           payload: {
             message: 'Authorization required'
           }
-        }, msg);
+        });
       }
 
       // --- At this point, the agent is authenticated ---
@@ -325,19 +331,24 @@ async function performServerMaintenance(config) {
 
     let now = Date.now();
     log.debug('Performing Server Maintenance at ' + Math.floor(now/1000));
-
-    let CONNECT_TIMEOUT = config.connect_timeout || 3;
-    // first let's clean up any connections that haven't completed
-    // the connection in the required amount of time.
-    const TOO_OLD_CONNECT_TIME = now - (CONNECT_TIMEOUT * 1000);
-    Object.keys(PENDING_SOCKETS).forEach( (socket_id) => {
+    Object.keys(PENDING_SOCKETS).forEach((socket_id) => {
         let ws = PENDING_SOCKETS[socket_id];
-        if (ws.connectTimestamp < TOO_OLD_CONNECT_TIME) {
-            log.error('Closing socket ' + socket_id + ': connect timeout.'); 
+
+        if (!ws.helo) {
+            if (now > ws.heloDeadline) {
+                log.error('Closing socket ' + socket_id + ': helo timeout.');
+                ws.close();
+                delete PENDING_SOCKETS[socket_id];
+            }
+            return;
+        }
+
+        if (!ws.conn && ws.authDeadline && now > ws.authDeadline) {
+            log.error('Closing socket ' + socket_id + ': auth timeout.');
             ws.close();
             delete PENDING_SOCKETS[socket_id];
         }
-    });    
+    });
 }
 
 
@@ -345,7 +356,7 @@ async function performServerMaintenance(config) {
  * Starts the agent WebSocket + HTTP server.
  * Returns a control interface with shutdown and getStatus.
  */
-async function initialize(config = {}) {
+export async function initialize(config = {}) {
 
   console.warn(JSON.stringify(config));
   log.info(`agent server config is: `+ JSON.stringify(config));
@@ -367,7 +378,7 @@ async function initialize(config = {}) {
   }
 
   const httpServer = createServer();
-  const wss = new WebSocket.Server({ server: httpServer });
+  const wss = new WebSocketServer({ server: httpServer });
   const port = config.port || DEFAULT_AGENT_PORT;
   let maintenanceInterval;
 
@@ -384,7 +395,7 @@ async function initialize(config = {}) {
 
   maintenanceInterval = setInterval(() => { 
     performServerMaintenance(config);
-  }, 1000);
+  }, 5000);
 
   return {
     shutdown: async () => {
@@ -419,4 +430,6 @@ async function initialize(config = {}) {
   };
 }
 
-module.exports = { initialize };
+export default { 
+  initialize 
+};

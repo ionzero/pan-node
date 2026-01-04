@@ -1,15 +1,15 @@
-const assert = require('assert');
-const WebSocket = require('ws');
-const fs = require('fs');
-const path = require('path');
-const uuid = require('uuid');
-const jwt = require('jsonwebtoken');
+import assert from 'assert';
+import WebSocket from 'ws';
+import fs from 'fs';
+import path from 'path';
+import uuid from 'uuid';
+import jwt from 'jsonwebtoken';
 
-const { startNode, stopNode } = require('../main.js');
-const {
+import { startNode, stopNode } from '../main.js.js';
+import {
     createVouchsafeIdentity,
     createAttestation,
-} = require('vouchsafe');
+} from 'vouchsafe.js';
 
 const NULL_ID = '00000000-0000-0000-0000-000000000000';
 const TEST_AGENT_PORT = 5295;

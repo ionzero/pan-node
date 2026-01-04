@@ -2,9 +2,12 @@
   "name": "pan2",
   "version": "2.0.0",
   "description": "PAN p2p websocket network",
-  "main": "index.js",
+  "type": "module",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "bin": {
+    "pan-node": "src/main.js"
   },
   "keywords": [
     "websocket",
@@ -17,7 +20,7 @@
   "dependencies": {
     "jsonwebtoken": "^9.0.2",
     "uuid": "^11.1.0",
-    "vouchsafe": "^1.4.5",
+    "vouchsafe": "^2.0.2",
     "winston": "^3.17.0",
     "ws": "^8.18.1"
   },

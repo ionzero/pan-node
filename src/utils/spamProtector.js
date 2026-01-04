@@ -1,6 +1,6 @@
 // utils/spamProtector.js
 
-function track(ws, config = {}) {
+export function track(ws, config = {}) {
   const WINDOW_SECONDS = config.window_seconds ?? 10;
   const MESSAGE_LIMIT = config.message_limit ?? 50;
   const DISCONNECT_THRESHOLD = config.disconnect_threshold ?? 5;
@@ -35,5 +35,7 @@ function track(ws, config = {}) {
   return { violation: false };
 }
 
-module.exports = { track };
+export default { 
+  track 
+};
 

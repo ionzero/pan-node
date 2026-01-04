@@ -2,7 +2,7 @@
  * vouchsafeTrust.js
  *
  * Loads and manages a cache of trusted Vouchsafe identities.
- * Provides an interface to validate tokens for a given purpose using `verifyTrustChain`.
+ * Provides an interface to validate tokens for a given purpose using `validateTrustChain`.
  *
  * Usage:
  * const trust = getTrustValidator({ path: 'path/to/trusted.json', cache_time: 30 });
@@ -10,14 +10,14 @@
  * const result = await trust.isTokenTrusted(token, tokens, ['agent-login']);
  */
 
-const fs = require('fs');
-const path = require('path');
-const { log } = require('../utils/log');
-const { verifyTrustChain, validateVouchToken } = require('vouchsafe');
+import fs from 'fs';
+import path from 'path';
+import { log } from '../utils/log.js';
+import { validateTrustChain, validateVouchToken } from 'vouchsafe';
 
 const TRUST_VALIDATORS = {};
 
-function getTrustValidator(name, config) {
+export function getTrustValidator(name, config) {
     if (typeof TRUST_VALIDATORS[name] != 'object') {
         let validator = createTrustValidator(config);
         TRUST_VALIDATORS[name] = validator;
@@ -26,7 +26,7 @@ function getTrustValidator(name, config) {
 }
 
 
-function createTrustValidator(config) {
+export function createTrustValidator(config) {
   let lastLoaded = 0;
   let trustConfig = null;
   let trustData;
@@ -71,10 +71,7 @@ function createTrustValidator(config) {
     let trustedIssuers = trustConfig.trusted_issuers;
 
     try {
-      const result = await verifyTrustChain(token, trustedIssuers, {
-        tokens: extra_tokens,
-        purposes: required_purposes
-      });
+      const result = await validateTrustChain([...extra_tokens, token], token, trustedIssuers, required_purposes);
 
       if (!result.valid) {
         return { trusted: false, reason: 'Trust chain invalid', result };
@@ -107,5 +104,8 @@ function createTrustValidator(config) {
   };
 }
 
-module.exports = { getTrustValidator, createTrustValidator };
+export default { 
+  getTrustValidator, 
+  createTrustValidator 
+};
 

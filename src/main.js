@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 /**
  * main.js
  *
@@ -10,24 +11,32 @@
  * If run directly from the command line, it starts the node using the config file.
  * Also handles graceful shutdown on SIGTERM.
  */
-const fs = require('fs');
-const path = require('path');
-const JSON5 = require('json5');
-const { initializeLogger, getLogger, log } = require('./utils/log');
-const panApp = require('./panApp');
+import fs from 'fs';
+import path from 'path';
+import JSON5 from 'json5';
+import { fileURLToPath } from 'node:url';
+import { initializeLogger, getLogger, log } from './utils/log.js';
+import panApp from './panApp.js';
 
-const nodeMessages = require('./utils/nodeMessages');
-const peerServer = require('./peer/peerServer');
-const peerRouter = require('./peer/peerRouter');
-const agentRouter = require('./agent/agentRouter');
-const agentServer = require('./agent/agentServer');
-const groupManager = require('./agent/groupManager');
-const peerRegistry = require('./peer/peerRegistry');
-const agentRegistry = require('./agent/agentRegistry');
-const specialAgentRegistry = require('./peer/specialAgentRegistry');
-const agentAuthManager = require('./node/agentAuthManager');
+import nodeMessages from './utils/nodeMessages.js';
+import peerServer from './peer/peerServer.js';
+import peerRouter from './peer/peerRouter.js';
+import agentRouter from './agent/agentRouter.js';
+import agentServer from './agent/agentServer.js';
+import groupManager from './agent/groupManager.js';
+import peerRegistry from './peer/peerRegistry.js';
+import agentRegistry from './agent/agentRegistry.js';
+import specialAgentRegistry from './peer/specialAgentRegistry.js';
+import agentAuthManager from './node/agentAuthManager.js';
 
 let nodeStarted = false;
+
+// are we the main module being executed?
+const isMain =
+  process.argv[1] === fileURLToPath(import.meta.url);
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 // Load config from disk using JSON5 (allows comments and trailing commas)
 /**
@@ -148,7 +157,7 @@ async function stopNode() {
 }
 
 // If this file is run directly (not imported as module), start the node
-if (require.main === module) {
+if (isMain) {
   process.on('SIGTERM', function() {
     log.warn('⚠️  PAN Node shutting down...');
     stopNode().then(() => {
@@ -165,7 +174,7 @@ if (require.main === module) {
 }
 
 // Expose control functions for testing or external use
-module.exports = {
+export {
   startNode,
   stopNode
 };

@@ -10,10 +10,10 @@
  * This module acts as the core message router for special agents.
  */
 
-const panApp = require('../panApp');
-const { log } = require('../utils/log');
-const nodeMessages = require('../utils/nodeMessages');
-const agentControl = require('./agentControl');
+import panApp from '../panApp.js';
+import { log } from '../utils/log.js';
+import nodeMessages from '../utils/nodeMessages.js';
+import agentControl from './agentControl.js';
 
 /**
  * Initializes the agent router and returns the message handling interface.
@@ -21,7 +21,7 @@ const agentControl = require('./agentControl');
  * @param {object} config - (Unused) Future config support placeholder.
  * @returns {object} router API
  */
-async function initialize(config = {}) {
+export async function initialize(config = {}) {
   const router = {
     /**
      * Main entry point for handling a message from an agent.
@@ -115,7 +115,6 @@ async function initialize(config = {}) {
         targetAgent.send({
           type: 'direct',
           msg_type: msg.msg_type,
-          in_response_to: msg.msg_id,
           from: {
             node_id: nodeId,
             conn_id: fromConn.id
@@ -142,4 +141,6 @@ async function initialize(config = {}) {
   return router;
 }
 
-module.exports = { initialize };
+export default { 
+initialize 
+};

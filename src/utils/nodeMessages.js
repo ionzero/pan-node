@@ -1,6 +1,6 @@
 // node/nodeMessages.js
 const handlers = new Map();
-const { log } = require('../utils/log');
+import { log } from '../utils/log.js';
 
 function on(eventName, fn) {
   if (!handlers.has(eventName)) {
@@ -31,5 +31,8 @@ function emit(eventName, payload) {
   });
 }
 
-module.exports = { on, off, emit };
-
+export default { 
+  on, 
+  off, 
+  emit 
+};
