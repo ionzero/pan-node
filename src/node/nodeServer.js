@@ -1,7 +1,7 @@
 /**
  * peerServer.js
  *
- * Sets up a WebSocket server to handle incoming PAN peer and agent connections.
+ * Sets up a WebSocket server to handle incoming PAN peer connections.
  *
  * - Accepts connections from other PAN nodes ("peers") and special agents.
  * - Performs an initial handshake via JSON messages with required fields.
@@ -14,15 +14,15 @@ import { WebSocketServer } from 'ws';
 import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
 import PeerConnection from './peerConnection.js';
-import AgentConnection from './agentConnection.js';
+import SpecialAgentConnection from './specialAgentConnection.js';
 import { log } from '../utils/log.js';
 import panApp from '../panApp.js';
-import { getTrustValidator } from '../node/vouchsafeTrust.js';
+import { getTrustValidator } from '../local/vouchsafeTrust.js';
 import { rawSendControl, rawSendError } from '../agent/panConnection.js';
 
 import {
     isValidBaseFields,
-    validatePeerMessage,
+    validateNodeMessage,
     validateAgentMessage
 } from '../utils/validators.js';
 
@@ -83,7 +83,7 @@ async function handleConnection(ws) {
 
         // Handle PEER handshake
         if (msg.type === 'peer_control' && msg.msg_type === 'hello') {
-            if (!validatePeerMessage(msg)) {
+            if (!validateNodeMessage(msg)) {
                 log.warn('[peer] Invalid peer handshake message');
                 ws.close();
                 return;
@@ -208,7 +208,7 @@ async function handleConnection(ws) {
 
             const agentId = ws._socket.remoteAddress + ':' + ws._socket.remotePort;
 
-            const agentConn = new AgentConnection(ws, agentId, agentType, capabilities);
+            const agentConn = new SpecialAgentConnection(ws, agentId, agentType, capabilities);
 
             agentRegistry.registerAgent(agentId, agentConn);
 

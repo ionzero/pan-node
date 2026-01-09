@@ -19,15 +19,15 @@ import { initializeLogger, getLogger, log } from './utils/log.js';
 import panApp from './panApp.js';
 
 import nodeMessages from './utils/nodeMessages.js';
-import peerServer from './peer/peerServer.js';
-import peerRouter from './peer/peerRouter.js';
+import nodeServer from './node/nodeServer.js';
+import nodeRouter from './node/nodeRouter.js';
 import agentRouter from './agent/agentRouter.js';
 import agentServer from './agent/agentServer.js';
 import groupManager from './agent/groupManager.js';
-import peerRegistry from './peer/peerRegistry.js';
+import peerRegistry from './node/peerRegistry.js';
 import agentRegistry from './agent/agentRegistry.js';
-import specialAgentRegistry from './peer/specialAgentRegistry.js';
-import agentAuthManager from './node/agentAuthManager.js';
+import specialAgentRegistry from './node/specialAgentRegistry.js';
+import agentAuthManager from './local/agentAuthManager.js';
 
 let nodeStarted = false;
 
@@ -87,10 +87,10 @@ async function startNode(providedConfig = null) {
   panApp.setSubsystem('agentRegistry', await agentRegistry.initialize(config.agent_registry));
 
   log.info('⤱  Initializing peer router...');
-  panApp.setSubsystem('peerRouter', await peerRouter.initialize(config.peer_router));
+  panApp.setSubsystem('nodeRouter', await nodeRouter.initialize(config.peer_router));
 
   log.info('🌐 Initializing peer server...');
-  panApp.setSubsystem('peerServer', await peerServer.initialize(config.peer_server));
+  panApp.setSubsystem('nodeServer', await nodeServer.initialize(config.peer_server));
   log.info('✅ Peer server ready');
 
   log.info('🔒  Initializing agent auth manager...');
@@ -130,9 +130,9 @@ async function stopNode() {
 
   // List of subsystems that support shutdown
   const subsystems = [
-    'peerServer',
+    'nodeServer',
     'agentServer',
-    'peerRouter',
+    'nodeRouter',
     'agentRouter',
     'groupManager',
     'agentRegistry',

@@ -1,5 +1,5 @@
 /**
- * peerRouter.js
+ * nodeRouter.js
  *
  * Handles node ID assignment and persistence for a PAN node.
  *
@@ -13,12 +13,12 @@ import { v4 as uuidv4, v5 as uuidv5, validate as isUuid } from 'uuid';
 import fs from 'fs';
 import path from 'path';
 import panApp from '../panApp.js';
-import peerStatus from './peerStatus.js';
+import nodeStatus from './nodeStatus.js';
 import { log } from '../utils/log.js';
 
 const PAN_ROOT_ID = "219dd24f-63c4-5e35-b886-da1b21ecc0e0";
 
-const setNodeId = peerStatus.getNodeIdSetter();
+const setNodeId = nodeStatus.getNodeIdSetter();
 
 let nodeId = null;
 

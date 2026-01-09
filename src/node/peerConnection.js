@@ -1,4 +1,4 @@
-import { validateIncomingPeerMessage } from '../utils/validators.js';
+import { validateIncomingNodeMessage } from '../utils/validators.js';
 import { log } from '../utils/log.js';
 
 export default class PeerConnection {
@@ -24,7 +24,7 @@ export default class PeerConnection {
             return;
         }
 
-        if (!validateIncomingPeerMessage(msg)) {
+        if (!validateIncomingNodeMessage(msg)) {
             log.warn(`[peer] Protocol violation from peer ${this.nodeId}: ${errors.join('; ')}`);
             this.ws.close();
             return;

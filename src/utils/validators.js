@@ -12,7 +12,7 @@
 // - These return `true` (valid) or `false` (invalid)
 // - If invalid, immediately close the connection.
 import { log } from './log.js';
-import constants from '../constants/constants.js';
+import constants from './constants.js';
 
 const VALID_MSG_TYPE = /^[\w\-.@]+$/u;
 
@@ -52,11 +52,13 @@ export function isValidBaseFields(msg, { isAgent = false } = {}) {
     if (typeof msg.from.node_id !== 'string' || !isFastUuid(msg.from.node_id)) return false;
     FORCE_DEBUGGING && log.verbose('msg from conn_id check');
     if (typeof msg.from.conn_id !== 'string') return false;
+
+/*  
     FORCE_DEBUGGING && log.verbose('msg from msg_type check');
     if (typeof msg.msg_type !== 'string' || msg.msg_type.length > 64 || !VALID_MSG_TYPE.test(msg.msg_type)) return false;
     FORCE_DEBUGGING && log.verbose('msg payload check');
     if (typeof msg.payload !== 'object' || msg.payload === null) return false;
-    log.verbose('foo')
+*/
 
     FORCE_DEBUGGING && log.verbose('msg ttl check');
     const ttl = Number(msg.ttl);
@@ -74,16 +76,18 @@ export function validateAgentMessage(msg) {
 
     switch (msg.type) {
         case 'direct':
-            if (!msg.to || typeof msg.to.node_id !== 'string' || !isFastUuid(msg.to.node_id)) return false;
+            if (!msg.to || !isFastUuid(msg.to.node_id)) return false;
             if (typeof msg.to.conn_id !== 'string') return false;
             return true;
 
         case 'broadcast':
-            if (!msg.group || typeof msg.group !== 'string' || msg.group.length !== 36) return false;
+            if (!msg.to || !isFastUuid(msg.to.group_id)) return false;
+            if (!msg.to || !isFastUuid(msg.to.message_type)) return false;
             return true;
 
         case 'control':
-            return true; // No extra fields required
+            if (!msg.payload) return false;
+            return true; 
 
         default:
             return false;
@@ -102,7 +106,7 @@ export function validateSpecialAgentMessage(msg, localNodeId) {
             return true;
 
         case 'broadcast':
-            if (!msg.group || typeof msg.group !== 'string' || msg.group.length !== EXTENDED_GROUP_ID_LENGTH) return false;
+            if (!msg.to || typeof msg.to.group_id !== 'string' || !isFastUuid(msg.to.group_id)) return false;
             return true;
 
         case 'agent_control':
@@ -114,8 +118,8 @@ export function validateSpecialAgentMessage(msg, localNodeId) {
 }
 
 // --- Peer-specific validation ---
-export function validatePeerMessage(msg) {
-    if (!constants.VALID_PEER_MESSAGE_TYPES.includes(msg.type)) return false;
+export function validateNodeMessage(msg) {
+    if (!constants.VALID_NODE_MESSAGE_TYPES.includes(msg.type)) return false;
 
     // No extra peer fields beyond base validation at this time
     return true;
@@ -123,28 +127,39 @@ export function validatePeerMessage(msg) {
 
 // --- Public functions for fast validation of incoming messages ---
 
-export function validateIncomingAgentMessage(msg) {
+export function validateMessageFromAgent(msg) {
+    return isValidBaseFields(msg, { isAgent: true }) &&
+           validateAgentMessage(msg);
+}
+
+export function validateMessageToAgent(msg) {
     return isValidBaseFields(msg, { isAgent: false }) &&
            validateAgentMessage(msg);
 }
 
-export function validateIncomingSpecialAgentMessage(msg, localNodeId) {
+export function validateMessageFromSpecialAgent(msg, localNodeId) {
     return isValidBaseFields(msg, { isAgent: true }) &&
-           validateAgentMessage(msg, localNodeId);
+           validateSpecialAgentMessage(msg, localNodeId);
 }
 
-export function validateIncomingPeerMessage(msg) {
+export function validateMessageToSpecialAgent(msg, localNodeId) {
     return isValidBaseFields(msg, { isAgent: false }) &&
-           validatePeerMessage(msg);
+           validateSpecialAgentMessage(msg, localNodeId);
+}
+
+export function validateIncomingNodeMessage(msg) {
+    return isValidBaseFields(msg, { isAgent: false }) &&
+           validateNodeMessage(msg);
 }
 
 export default {
     isFastUuid,
     isValidBaseFields,
     validateAgentMessage,
-    validateAgentMessage,
-    validatePeerMessage,
-    validateIncomingAgentMessage,
-    validateIncomingAgentMessage,
-    validateIncomingPeerMessage
+    validateNodeMessage,
+    validateMessageFromAgent,
+    validateMessageToAgent,
+    validateMessageFromSpecialAgent,
+    validateMessageToSpecialAgent,
+    validateIncomingNodeMessage
 };

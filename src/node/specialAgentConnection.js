@@ -1,8 +1,8 @@
-import { validateIncomingAgentMessage } from '../utils/validators.js';
+import { validateMessageFromSpecialAgent, validateMessageToSpecialAgent } from '../utils/validators.js';
 import { log } from '../utils/log.js';
 import panApp from '../panApp.js';
 
-export default class AgentConnection {
+export default class SpecialAgentConnection {
     constructor(ws, agentId, agentType, capabilities) {
         this.ws = ws;
         this.agentId = agentId;
@@ -28,7 +28,7 @@ export default class AgentConnection {
             return;
         }
 
-        if (validateIncomingAgentMessage(msg, this.localNodeId)) {
+        if (validateMessageFromSpecialAgent(msg, this.localNodeId)) {
             log.warn(`[agent] Protocol violation from agent ${this.agentId}: ${errors.join('; ')}`);
             this.ws.close();
             return;
@@ -37,7 +37,7 @@ export default class AgentConnection {
 
     
     sendMessage(msg) {
-        const errors = validateAgentMessage(msg, this.localNodeId);
+        const errors = validateMessageToSpecialAgent(msg, this.localNodeId);
         if (errors) {
             log.warn(`[agent] Protocol violation in sendMessage: ${this.agentId}: ${errors.join('; ')}`);
         } else {
@@ -65,5 +65,3 @@ export default class AgentConnection {
         }
     }
 }
-
-

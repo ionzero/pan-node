@@ -11,7 +11,6 @@ import { createServer } from 'http';
 import { WebSocketServer } from 'ws';
 import fs from 'fs';
 import JSON5 from 'json5';
-import jwt from '../utils/jwt.js';
 import { v4 as uuidv4 } from 'uuid';
 import { log, log_scrub } from '../utils/log.js';
 import { cleanupAgent } from './agentControl.js';
@@ -20,11 +19,20 @@ import { encodePacket, decodePacket } from '../utils/transportEncoding.js';
 import { createPanConnection, rawSendControl, rawSendError } from './panConnection.js';
 import panApp from '../panApp.js';
 import { createAttestation, validateVouchToken } from 'vouchsafe';
-import { validateIncomingAgentMessage } from '../utils/validators.js';
+import { validateMessageFromAgent, validateMessageToAgent } from '../utils/validators.js';
 import spamProtector from '../utils/spamProtector.js';
+import { 
+    MAX_PAYLOAD_SIZE, 
+    MAX_JSON_ENVELOPE_SIZE, 
+    ROUTING_ENVELOPE_SIZE, 
+    NULL_ID 
+} from '../utils/constants.js';
 
 const DEFAULT_AGENT_PORT = 5295;
-const MAX_MESSAGE_BYTES = 61440; // 60KB safe limit for JSON messages
+
+// 60KB payload limit + JSON header
+const MAX_MESSAGE_BYTES = MAX_JSON_ENVELOPE_SIZE + MAX_PAYLOAD_SIZE; 
+
 const cleanupTimeouts = new Map();
 const ACTIVE_SOCKETS = {};
 const PENDING_SOCKETS = {};
@@ -108,34 +116,35 @@ function handleWebSocket(ws, req, config) {
     }
 
     try {
-      const now = Date.now();
-      const msg = JSON.parse(msgBuffer.toString());
-      log.warn('inbound-msg: ', msg);
+        const now = Date.now();
+        let msg;
+        try {
+            msg = decodePacket(msgBuffer);
+            log.warn('inbound-msg: ', msg);
+        } catch (e) {
+            log.warn(`Agent ${ws.conn_id} sent a bad packet: `, msg);
+            log.warn(e);
+            ws.msg_errors++;
+            ws.lastErrorTimestamp = now;
 
-      // --- Message validation ---
-      if (!validateIncomingAgentMessage(msg)) {
-        log.warn(`Agent ${ws.conn_id} sent a bad packet: `, msg);
-        ws.msg_errors++;
-        ws.lastErrorTimestamp = now;
+            rawSendError(ws, {
+                type: 'invalid_message',
+                message: 'invalid message received'
+            });
 
-        rawSendError(ws, {
-          type: 'invalid_message',
-          message: 'invalid message received'
-        });
+            if (ws.msg_errors > MAX_ERRORS_BEFORE_DISCONNECT) {
+                log.error(`Agent ${ws.conn_id} disconnected: too many errors`);
 
-        if (ws.msg_errors > MAX_ERRORS_BEFORE_DISCONNECT) {
-          log.error(`Agent ${ws.conn_id} disconnected: too many errors`);
+                rawSendError(ws, {
+                    type: 'too_many_bad_messages',
+                    error: 'Too many bad messages received'
+                });
 
-          rawSendError(ws, {
-            type: 'too_many_bad_messages',
-            error: 'Too many bad messages received'
-          });
+                return ws.close();
+            }
 
-          return ws.close();
+            return;
         }
-
-        return;
-      }
 
       // --- Reset error count if window has passed ---
       if (ws.msg_errors > 0 && (now - ws.lastErrorTimestamp) > SPAM_ERROR_RESET_WINDOW) {

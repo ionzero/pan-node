@@ -1,10 +1,10 @@
 // panApp.js
-import peerStatus from './peer/peerStatus.js';
+import nodeStatus from './node/nodeStatus.js';
 
 const pan = {};
 
 export function getNodeId() {
-    return peerStatus.getNodeId();
+    return nodeStatus.getNodeId();
 }
 
 export function setSubsystem(name, instance) {
