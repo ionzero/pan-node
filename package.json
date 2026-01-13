@@ -19,6 +19,7 @@
   "license": "LGPL-2.1",
   "dependencies": {
     "jsonwebtoken": "^9.0.2",
+    "pan-util": "github:ionzero/pan-util",
     "uuid": "^11.1.0",
     "vouchsafe": "^2.0.2",
     "winston": "^3.17.0",

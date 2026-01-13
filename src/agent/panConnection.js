@@ -12,6 +12,16 @@
 
 import { v4 as uuidv4 } from 'uuid';
 import { log } from '../utils/log.js';
+import { 
+    MAX_PAYLOAD_SIZE, 
+    MAX_JSON_ENVELOPE_SIZE, 
+    ROUTING_ENVELOPE_SIZE, 
+    NULL_ID,
+    validateMessageFromAgent, 
+    validateMessageToAgent,
+    encodePacket, 
+    decodePacket,
+} from 'pan-util';
 
 /**
  * Sends a control message over a raw WebSocket connection.
@@ -21,10 +31,12 @@ import { log } from '../utils/log.js';
  * @param {object} original - Original message for context (optional)
  */
 export function rawSendControl(ws, data) {
+    
     let new_msg = {
-        ...data,
+        payload: { 
+            ...data,
+        },
         type: "control",
-        msg_type: data.msg_type,
     };
 
     if (!new_msg.msg_id) {
@@ -58,6 +70,13 @@ export function rawSendError(ws, error, original = {}) {
     }, original);
 }
 
+export function rawSendMessage(ws, type, data) {
+    let new_msg = {
+        ...data
+    }
+
+}
+
 /**
  * Creates a new PAN connection object that wraps a WebSocket and provides
  * common messaging methods for agents or nodes.
@@ -67,7 +86,7 @@ export function rawSendError(ws, error, original = {}) {
  * @param {string} name - Agent or node name (used for logging/identity)
  * @returns {object} PAN connection instance
  */
-export function createPanConnection(ws, type, name) {
+export function createPanConnection(ws, type, name, options = {}) {
     const id = uuidv4();
 
     const conn = {

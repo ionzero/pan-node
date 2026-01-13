@@ -15,18 +15,20 @@ import { v4 as uuidv4 } from 'uuid';
 import { log, log_scrub } from '../utils/log.js';
 import { cleanupAgent } from './agentControl.js';
 import handleNodeMessage from '../utils/nodeMessages.js';
-import { encodePacket, decodePacket } from '../utils/transportEncoding.js';
-import { createPanConnection, rawSendControl, rawSendError } from './panConnection.js';
+import { createAgentConnection, rawSendControl, rawSendError } from './agentConnection.js';
 import panApp from '../panApp.js';
 import { createAttestation, validateVouchToken } from 'vouchsafe';
-import { validateMessageFromAgent, validateMessageToAgent } from '../utils/validators.js';
 import spamProtector from '../utils/spamProtector.js';
 import { 
     MAX_PAYLOAD_SIZE, 
     MAX_JSON_ENVELOPE_SIZE, 
     ROUTING_ENVELOPE_SIZE, 
-    NULL_ID 
-} from '../utils/constants.js';
+    NULL_ID,
+    validateMessageFromAgent, 
+    validateMessageToAgent,
+    encodePacket, 
+    decodePacket,
+} from 'pan-util';
 
 const DEFAULT_AGENT_PORT = 5295;
 
@@ -120,6 +122,11 @@ function handleWebSocket(ws, req, config) {
         let msg;
         try {
             msg = decodePacket(msgBuffer);
+            if (msg.type == 'control') {
+                // control messages are the only ones we decode the payload for.
+                let payload = JSON.parse(new TextDecoder().decode(msg.payload));
+                msg.payload = payload;
+            }
             log.warn('inbound-msg: ', msg);
         } catch (e) {
             log.warn(`Agent ${ws.conn_id} sent a bad packet: `, msg);
@@ -159,7 +166,7 @@ function handleWebSocket(ws, req, config) {
             // We ignore the body of a helo and just respond with who we
             // are. This protects agents from attempting to connect to 
             // malicious or unknown servers.
-            if (msg.type === 'control' && msg.msg_type === 'helo') {
+            if (msg.type === 'control' && msg.payload.msg_type === 'helo') {
                 // send helo message with agent-server identity
                 log.warn(`Got helo`);
                 let server_identity = get_server_identity();
@@ -196,8 +203,8 @@ function handleWebSocket(ws, req, config) {
           agentAuthManager.submitAuthRequest(msg.payload, (result) => { 
               if (!result.success) { 
                 rawSendControl(ws, {
-                    msg_type: 'auth.failed',
                     payload: {
+                        msg_type: 'auth.failed',
                         message: result.error || "authorization failed"
                     }
                 });
@@ -236,7 +243,7 @@ function handleWebSocket(ws, req, config) {
               // --- New session flow ---
               else { 
                 const agentName = result.info?.agent_name || msg.payload.agent_name || 'unknown';
-                new_conn = createPanConnection(ws, 'agent', agentName);
+                new_conn = createAgentConnection(ws, 'agent', agentName, { node_id: nodeId });
                 final_auth_key = agentRegistry.registerAgent(new_conn);
               } 
 

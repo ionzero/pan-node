@@ -1,6 +1,5 @@
 // node/agentControl.js
 import panApp from '../panApp.js';
-import { validateAgentMessage } from '../utils/validators.js';
 import { validate as isUuid } from 'uuid';
 import nodeMessages from '../utils/nodeMessages.js';
 import { log } from '../utils/log.js';

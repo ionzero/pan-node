@@ -24,7 +24,7 @@ import {
     isValidBaseFields,
     validateNodeMessage,
     validateAgentMessage
-} from '../utils/validators.js';
+} from 'pan-util';
 
 const DEFAULT_PEER_PORT = 5874;
 

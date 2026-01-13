@@ -1,4 +1,4 @@
-import { validateMessageFromSpecialAgent, validateMessageToSpecialAgent } from '../utils/validators.js';
+import { validateMessageFromSpecialAgent, validateMessageToSpecialAgent } from 'pan-util';
 import { log } from '../utils/log.js';
 import panApp from '../panApp.js';
 

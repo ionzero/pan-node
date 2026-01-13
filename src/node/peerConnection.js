@@ -1,4 +1,4 @@
-import { validateIncomingNodeMessage } from '../utils/validators.js';
+import { validateIncomingNodeMessage } from 'pan-util';
 import { log } from '../utils/log.js';
 
 export default class PeerConnection {
