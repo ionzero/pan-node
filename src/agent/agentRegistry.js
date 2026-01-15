@@ -23,8 +23,6 @@ import crypto from 'crypto';
 export async function initialize(config = {}) {
   const agents = new Map();
 
-  const sessions = new Map();
-
   /**
    * Registers a new agent connection.
    *
@@ -36,13 +34,8 @@ export async function initialize(config = {}) {
   const registerAgent = (conn) => {
     const { id: connId, name } = conn;
 
-    const authKey = crypto.randomUUID();
-
-    conn.authKey = authKey;
 
     agents.set(connId, conn);
-
-    sessions.set(connId, authKey);
 
     return authKey;
   };
@@ -54,7 +47,6 @@ export async function initialize(config = {}) {
    */
   const unregisterAgent = (connId) => {
     agents.delete(connId);
-    sessions.delete(connId);
   };
 
   /**
@@ -65,25 +57,6 @@ export async function initialize(config = {}) {
    */
   const getAgent = (connId) => {
     return agents.get(connId);
-  };
-
-  /**
-   * Attempts to resume an agent session using its auth key.
-   *
-   * @param {string} connId
-   * @param {string} authKey
-   * @returns {object|null} - Agent connection or null if invalid.
-   */
-  const resumeAgent = (connId, authKey) => {
-    const expected = sessions.get(connId);
-
-    const agent = agents.get(connId);
-
-    if (expected && expected === authKey && agent) {
-      return agent;
-    }
-
-    return null;
   };
 
   /**
@@ -105,7 +78,6 @@ export async function initialize(config = {}) {
     registerAgent,
     unregisterAgent,
     getAgent,
-    resumeAgent,
     getAgentCount,
     shutdown
   };

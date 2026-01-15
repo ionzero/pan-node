@@ -80,6 +80,9 @@ export function rawSendMessage(ws, type, data) {
 // JAYK: TODO: revamp below to be more general purpose and knowledgeable about 
 // the agent connection. It should handle from / to properly in the various sends
 // and should encode appropriately.  Maybe consider moving post-auth message handling here? Dunno.
+// 
+// REVISE: Functionalize this. Make this a container for state for an agent, with
+// standalone functions that interface with this data
 
 /**
  * Creates a new PAN connection object that wraps a WebSocket and provides
