@@ -240,6 +240,9 @@ function handleWebSocket(ws, req, config) {
 
               ws.conn = new_conn; 
               ws.conn_id = new_conn.id; 
+              ws.sendToAgent = function(data) {
+                  return sendToAgent(ws, data);
+              }
 
               // remove this socket from the pending sockets because we have authenticated.
               // move it to active sockets;

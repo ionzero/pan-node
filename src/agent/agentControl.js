@@ -2,36 +2,32 @@
 import panApp from '../panApp.js';
 import { validate as isUuid } from 'uuid';
 import nodeMessages from '../utils/nodeMessages.js';
+import { createControlMessage, createErrorMessage } from './agentMessages.js';
 import { log } from '../utils/log.js';
 
 // --- Message Handlers ---
 function handleJoinGroup(conn, msg) {
     const groupManager = panApp.use('groupManager');
     const connId = conn.id;
-    const { group, msg_types } = msg.payload;
-
+    const { group, message_types } = msg.payload;
 
     if (isUuid(group)) {
-        return conn.sendControl({ 
-            msg_type: 'join_group_reply', 
-            payload: { 
-                status: 'failed', 
-                error: 'invalid_group_id',
-                message: 'Invalid group ID provided' 
-            }
-        }, msg);
+        conn.ws.sendToAgent(createControlMessage('join_group_reply', {
+            status: 'failed', 
+            error: 'invalid_group_id',
+            message: 'Invalid group ID provided',
+            in_reply_to: msg.msg_id
+        }));
+        return;
     }
 
-    
-    groupManager.joinGroup(connId, group, msg_types);
+    groupManager.joinGroup(connId, group, message_types);
 
-    conn.sendControl({ 
-        msg_type: 'join_group_reply', 
-        payload: { 
+    conn.ws.sendToAgent(createControlMessage('join_group_reply', { 
             status: 'ok', 
-            group 
-        }
-    }, msg);
+            group,
+            in_reply_to: msg.msg_id
+        }));
 
     log.info(`Agent ${connId} joined group ${group}`);
 }
