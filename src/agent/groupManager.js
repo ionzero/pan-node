@@ -29,6 +29,11 @@ export async function initialize(config = {}) {
    * @param {string[]} msgTypes - Message types to subscribe to.
    */
   const joinGroup = (connId, groupId, msgTypes) => {
+
+    // JAYK TODO: join group should modify the msg types for the agent to match what was given.
+    // in other words, join reflects EXACTLY the types the agent is interested in, so 
+    // existing message_types that aren't in this join request should be removed.
+    
     if (!Array.isArray(msgTypes) || msgTypes.length === 0) {
       throw new Error('msgTypes must be a non-empty array');
     }

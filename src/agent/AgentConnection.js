@@ -1,0 +1,56 @@
+/**
+ * agentConnection.js
+ *
+ * Defines the structure and behavior of a PAN agent
+ *
+ * Each connection wraps a WebSocket and includes helper methods to:
+ * - Send control and error messages
+ * - Reply to messages
+ * - Swap out the underlying socket on reconnect
+ * - Track and limit malformed message errors
+ */
+
+import { v4 as uuidv4 } from 'uuid';
+import { log } from '../utils/log.js';
+import { 
+    MAX_PAYLOAD_SIZE, 
+    MAX_JSON_ENVELOPE_SIZE, 
+    ROUTING_ENVELOPE_SIZE, 
+    NULL_ID,
+    validateMessageFromAgent, 
+    validateMessageToAgent,
+    encodePacket, 
+    decodePacket,
+} from 'pan-util';
+
+// AgentConnection stores state for a connected agent.
+// I was trying to avoid a lot of objecty stuff, but we really do
+// need to pass things around a bit... and this gives us a good
+// entrypoint to behavior without scattering imports all over... so
+// I think for now it will do.  
+// JAYK: TODO: Figure out what calls need to be on here. Just send? 
+//             Some other relay routines? 
+//
+export default class AgentConnection { 
+    constructor(options = {}) {
+        const conn_id = uuidv4();
+
+        this.id = conn_id;
+        this.node_id = options.node_id;
+        this.name= options.name || "agent " + conn_id;
+        this.ws = options.ws;
+        this.groups= new Map();
+
+        return conn;
+    }
+
+    record_group_join(group_id, msg_types) {
+        this.groups.set(group_id, msg_types);
+    }
+
+    record_group_leave(group_id) {
+        this.groups.delete(group_id);
+    }
+}
+
+

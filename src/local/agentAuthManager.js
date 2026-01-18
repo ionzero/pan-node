@@ -125,8 +125,9 @@ async function attemptAuth(authRequestId, authPayload) {
                 throw new Error(`Unknown auth type: ${methodConfig.type}`);
         }
 
+        let connect_timeout;
         const timeoutPromise = new Promise((_, reject) => {
-            let connect_timeout = setTimeout(() => {
+            connect_timeout = setTimeout(() => {
                 delete pendingConnectTimeouts[connect_timeout];
                 console.log('connect timeout', connect_timeout);
                 reject(new Error('Auth timeout'))
@@ -135,9 +136,11 @@ async function attemptAuth(authRequestId, authPayload) {
         });
 
         const result = await Promise.race([authPromise, timeoutPromise]);
+        clearTimeout(connect_timeout);
 
         finishAuthRequest(authRequestId, result);
     } catch (err) {
+        console.log(err);
         log.error(err);
 
         log.warn(`[agentAuthManager] Auth method '${methodName}' failed:`, err.message || err);

@@ -11,7 +11,7 @@ function handleJoinGroup(conn, msg) {
     const { group, msg_types } = msg.payload;
 
 
-    if (typeof group !== 'string') {
+    if (isUuid(group)) {
         return conn.sendControl({ 
             msg_type: 'join_group_reply', 
             payload: { 
@@ -22,6 +22,7 @@ function handleJoinGroup(conn, msg) {
         }, msg);
     }
 
+    
     groupManager.joinGroup(connId, group, msg_types);
 
     conn.sendControl({ 

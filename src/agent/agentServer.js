@@ -14,8 +14,8 @@ import JSON5 from 'json5';
 import { v4 as uuidv4 } from 'uuid';
 import { log, log_scrub } from '../utils/log.js';
 import { cleanupAgent } from './agentControl.js';
-import handleNodeMessage from '../utils/nodeMessages.js';
-import { createAgentConnection, rawSendControl, rawSendError } from './agentConnection.js';
+import { createControlMessage, createErrorMessage } from './agentMessages.js';
+import AgentConnection  from './AgentConnection.js';
 import panApp from '../panApp.js';
 import { createAttestation, validateVouchToken } from 'vouchsafe';
 import spamProtector from '../utils/spamProtector.js';
@@ -23,6 +23,8 @@ import {
     MAX_PAYLOAD_SIZE, 
     MAX_JSON_ENVELOPE_SIZE, 
     ROUTING_ENVELOPE_SIZE, 
+    PAN_ENCODING_JSON,
+    PAN_ENCODING_BINARY,
     NULL_ID,
     validateMessageFromAgent, 
     validateMessageToAgent,
@@ -65,8 +67,10 @@ function handleWebSocket(ws, req, config) {
   const SPAM_ERROR_RESET_WINDOW = spamConfig.error_reset_window * 1000 ?? 300000;
   const MAX_ERRORS_BEFORE_DISCONNECT = spamConfig.disconnect_threshold ?? 5;
 
+  const nodeId = panApp.getNodeId();
   let now = Date.now();
   ws.socket_id = uuidv4();
+
   // add this socket to our active socket list
   PENDING_SOCKETS[ws.socket_id] = ws;
 
@@ -75,7 +79,9 @@ function handleWebSocket(ws, req, config) {
   ws.heloDeadline = now + ((config.connect_timeout || 3) * 1000);
   ws.msg_errors = 0;
   ws.conn_id = 'unknown';
+  ws.node_id = nodeId;
 
+  ws.encoding = PAN_ENCODING_JSON; // we expect JSON encoding on the agent side.
 
   /**
    * Handles all incoming messages from the socket.
@@ -83,20 +89,16 @@ function handleWebSocket(ws, req, config) {
   ws.on('message', async (msgBuffer) => {
     const now = Date.now();
     const spamResult = spamProtector.track(ws, spamConfig);
-    const nodeId = panApp.getNodeId();
     console.log('packet-length: ', msgBuffer.length);
 
     // --- Spam check ---
     if (spamResult.violation) {
       ws.spamViolations = (ws.spamViolations || 0) + 1;
 
-      rawSendControl(ws, {
-        msg_type: 'speed_limit_exceeded',
-        payload: {
+      sendToAgent(ws, createErrorMessage('speed_limit_exceeded', {
           limit: spamResult.limit,
           window: spamResult.window
-        }
-      });
+      }));
 
       if (ws.spamViolations >= spamResult.disconnect_threshold) {
         log.warn(`[agent] Disconnecting agent for repeated spam: ${ws.conn?.id || 'unauthenticated'}`);
@@ -109,12 +111,10 @@ function handleWebSocket(ws, req, config) {
     // --- Message size check ---
     if (msgBuffer.length > MAX_MESSAGE_BYTES) {
       log.warn(`[agent] Message too large: ${msgBuffer.length} bytes. Limit is ${MAX_MESSAGE_BYTES}.`);
-      return rawSendControl(ws, {
-        msg_type: 'bad_packet',
-        payload: { 
+      return sendToAgent(ws, createErrorMessage('bad_packet', { 
+            msg_type: 'bad_packet',
             error: `message too large: max allowed is ${MAX_MESSAGE_BYTES} bytes`
-        }
-      });
+      }));
     }
 
     try {
@@ -134,18 +134,16 @@ function handleWebSocket(ws, req, config) {
             ws.msg_errors++;
             ws.lastErrorTimestamp = now;
 
-            rawSendError(ws, {
-                type: 'invalid_message',
+            sendToAgent(ws, createErrorMessage('invalid_message', {
                 message: 'invalid message received'
-            });
+            }));
 
             if (ws.msg_errors > MAX_ERRORS_BEFORE_DISCONNECT) {
                 log.error(`Agent ${ws.conn_id} disconnected: too many errors`);
 
-                rawSendError(ws, {
-                    type: 'too_many_bad_messages',
+                sendToAgent(ws, createErrorMessage('too_many_bad_messages', {
                     error: 'Too many bad messages received'
-                });
+                }));
 
                 return ws.close();
             }
@@ -178,36 +176,31 @@ function handleWebSocket(ws, req, config) {
                     i_am: server_identity.identity.urn,
                     exp: Math.floor(Date.now() / 1000) + 60,
                 });
-                rawSendControl(ws, {
-                    msg_type: 'helo',
-                    payload: {
-                        i_am: server_identity.identity.urn,
-                        helo_token: helo_token
-                    }
-                });
+                sendToAgent(ws, createControlMessage('helo', {
+                    i_am: server_identity.identity.urn,
+                    helo_token: helo_token
+                }));
                 ws.helo = true;
                 ws.authDeadline = now + ((config.auth_timeout || 10) * 1000);
                 return;
             } else {
                 // no messages allowed until after helo is sent. Close connection.
-                log.warn(`Agent message received prior to helo. ${log_scrub(msg.type)}.${log_scrub(msg.msg_type)}`);
+                log.warn(`Agent message received prior to helo. ${log_scrub(msg.type)}.${log_scrub(msg.payload.msg_type)}`);
                 return ws.close();
             }
         } 
         // if we are here, we're past helo, so we can accept an auth call.
-        if (msg.type === 'control' && msg.msg_type === 'auth') {
+        if (msg.type === 'control' && msg.payload.msg_type === 'auth') {
           const agentRegistry = panApp.use('agentRegistry');
           const agentAuthManager = panApp.use('agentAuthManager');
-          log.info('received auth request');
+          log.info('received auth request', msg.payload);
 
           agentAuthManager.submitAuthRequest(msg.payload, (result) => { 
+              console.log("AUTH RESULT", result);
               if (!result.success) { 
-                rawSendControl(ws, {
-                    payload: {
-                        msg_type: 'auth.failed',
+                sendToAgent(ws, createControlMessage('auth.failed', {
                         message: result.error || "authorization failed"
-                    }
-                });
+                }));
 
                 return ws.close(); 
               } 
@@ -215,7 +208,8 @@ function handleWebSocket(ws, req, config) {
               let new_conn;
               let final_auth_key;
 
-              // --- Resume flow ---
+/*
+              // --- Resume flow --- 
               if (msg.payload.auth_type === 'reconnect' && msg.payload.reconnect?.conn_id && msg.payload.reconnect?.auth_key) { 
                 new_conn = agentRegistry.resumeAgent(msg.payload.reconnect.conn_id, msg.payload.reconnect.auth_key); 
 
@@ -230,22 +224,19 @@ function handleWebSocket(ws, req, config) {
 
                   final_auth_key = msg.payload.reconnect.auth_key;
                 } else { 
-                    rawSendControl(ws, {
-                        msg_type: 'auth.failed',
-                        payload: {
+                    sendToAgent(ws, createControlMessage('auth.failed', {
                             message: 'Invalid resume credentials' 
                         }
-                    });
+                    ));
 
                     return ws.close();
                 } 
-              } 
+              } else { 
+*/
               // --- New session flow ---
-              else { 
-                const agentName = result.info?.agent_name || msg.payload.agent_name || 'unknown';
-                new_conn = createAgentConnection(ws, 'agent', agentName, { node_id: nodeId });
-                final_auth_key = agentRegistry.registerAgent(new_conn);
-              } 
+              const agentName = result.info?.agent_name || msg.payload.agent_name || 'unknown';
+              new_conn = new AgentConnection({ ws: ws, name: agentName, node_id: nodeId });
+              agentRegistry.registerAgent(new_conn);
 
               ws.conn = new_conn; 
               ws.conn_id = new_conn.id; 
@@ -257,63 +248,58 @@ function handleWebSocket(ws, req, config) {
 
               log.info(`[agentServer] Agent connected: conn_id=${new_conn.id} auth_type=${msg.payload.auth_type || 'standard'}`);
 
-              return new_conn.sendControl({ 
-                msg_type: 'auth.ok', 
-                payload: { 
+              return sendToAgent(ws, createControlMessage('auth.ok', {
                   node_id: nodeId, 
                   conn_id: new_conn.id, 
                   auth_key: final_auth_key, 
                   auth_type: msg.payload.auth_type || 'standard' 
                 } 
-              }, msg); 
+              ));
           });
 
           return;
         }
 
         // Reject if not authenticated
-        return rawSendControl(ws, {
-          msg_type: 'auth.failed',
-          payload: {
+        return sendToAgent(ws, createControlMessage('auth.failed', {
             message: 'Authorization required'
           }
-        });
+        ));
       }
 
       // --- At this point, the agent is authenticated ---
       const conn = ws.conn;
 
-      if (conn.type === 'agent') {
-        const agentRouter = panApp.use('agentRouter');
+      const agentRouter = panApp.use('agentRouter');
 
-        // Verify sender identity
-        if (msg.from.conn_id != conn.id) {
-            log.error(`Agent ${ws.conn.id} tried to send with a different conn_id, closing connection`);
-            ws.close();
-            return;
-        }
+      // Verify sender identity
+      if (msg.from.conn_id != conn.id) {
+          log.error(`Agent ${ws.conn.id} tried to send with a different conn_id, closing connection`);
+          ws.close();
+          return;
+      }
 
-        if (msg.from.node_id != nodeId) {
-            log.error(`Agent ${ws.conn.id} tried to send with a different node_id, closing connection`);
-            ws.close();
-            return;
-        }
+      if (msg.from.node_id != nodeId) {
+          log.error(`Agent ${ws.conn.id} tried to send with a different node_id, closing connection`);
+          ws.close();
+          return;
+      }
 
         // Rewrite msg.from to be authoritative
-        msg.from = {
-            node_id: nodeId,
-            conn_id: conn.id
-        };
+      msg.from = {
+          node_id: nodeId,
+          conn_id: conn.id
+      };
 
-        await agentRouter.handleMessage(conn, msg);
-      } else if (conn.type === 'node') {
-        await handleNodeMessage(conn, msg);
-      }
+      await agentRouter.handleMessage(conn, msg);
 
     } catch (err) {
       log.error(err);
 
-      rawSendError(ws, { type: 'message_failure', message: "Message could not be processed" });
+      sendToAgent(ws, createErrorMessage('message_failure', { 
+        message: "Message could not be processed" 
+      }));
+
 
       ws.close();
     }
@@ -367,6 +353,44 @@ async function performServerMaintenance(config) {
     });
 }
 
+// sends a message from this node to the connected agent.
+export function sendToAgent(ws, data) {
+    let new_data = {
+        ...data,
+        version: ws.encoding,
+        from: {
+            node_id: ws.node_id,
+            conn_id: NULL_ID
+        },
+        to: {
+            node_id: ws.node_id,
+        }
+    };
+
+    // if no ttl is set, since we are sending to an agent we set it to 1.
+    if (typeof new_data.ttl != 'number') {
+        new_data.ttl = 1;
+    }
+
+    // if we have a conn_id for this connection, we use it
+    if (ws.conn_id.length == 36) {
+        new_data.to.conn_id = ws.conn_id;
+    } else {
+        // if we don't have a valid conn_id, we use the null id
+        new_data.to.conn_id = NULL_ID;
+    }
+
+    if (!new_data.msg_id) {
+        new_data.msg_id = uuidv4();
+    }
+
+    log.verbose("Sending Data:", new_data);
+
+    let packet_buffer = encodePacket(new_data);
+
+    ws.send(packet_buffer);
+    return new_data;
+}
 
 /**
  * Starts the agent WebSocket + HTTP server.

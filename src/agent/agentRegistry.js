@@ -29,15 +29,10 @@ export async function initialize(config = {}) {
    * Assigns a random auth key and stores both the connection and key.
    *
    * @param {object} conn - The agent connection object (must include `id`).
-   * @returns {string} authKey - A session key used for resuming the connection.
    */
   const registerAgent = (conn) => {
-    const { id: connId, name } = conn;
 
-
-    agents.set(connId, conn);
-
-    return authKey;
+    agents.set(conn.id, conn);
   };
 
   /**
