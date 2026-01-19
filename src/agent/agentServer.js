@@ -30,7 +30,7 @@ import {
     validateMessageToAgent,
     encodePacket, 
     decodePacket,
-} from 'pan-util';
+} from '@ionzero/pan-util';
 
 const DEFAULT_AGENT_PORT = 5295;
 

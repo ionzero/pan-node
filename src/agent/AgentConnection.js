@@ -20,7 +20,7 @@ import {
     validateMessageToAgent,
     encodePacket, 
     decodePacket,
-} from 'pan-util';
+} from '@ionzero/pan-util';
 
 // AgentConnection stores state for a connected agent.
 // I was trying to avoid a lot of objecty stuff, but we really do

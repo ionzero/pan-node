@@ -1,4 +1,4 @@
-import { validateIncomingNodeMessage } from 'pan-util';
+import { validateIncomingNodeMessage } from '@ionzero/pan-util';
 import { log } from '../utils/log.js';
 
 export default class PeerConnection {

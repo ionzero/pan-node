@@ -1,4 +1,4 @@
-import { validateMessageFromSpecialAgent, validateMessageToSpecialAgent } from 'pan-util';
+import { validateMessageFromSpecialAgent, validateMessageToSpecialAgent } from '@ionzero/pan-util';
 import { log } from '../utils/log.js';
 import panApp from '../panApp.js';
 

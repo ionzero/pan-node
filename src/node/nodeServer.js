@@ -24,7 +24,7 @@ import {
     isValidBaseFields,
     validateNodeMessage,
     validateAgentMessage
-} from 'pan-util';
+} from '@ionzero/pan-util';
 
 const DEFAULT_PEER_PORT = 5874;
 

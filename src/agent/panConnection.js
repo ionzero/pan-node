@@ -21,7 +21,7 @@ import {
     validateMessageToAgent,
     encodePacket, 
     decodePacket,
-} from 'pan-util';
+} from '@ionzero/pan-util';
 
 /**
  * Sends a control message over a raw WebSocket connection.
