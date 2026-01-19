@@ -61,7 +61,12 @@ export default class AgentConnection {
     }
 
     send(msg) {
-        this.ws.send(encodePacket(msg));
+        // we might be told to send data when our
+        // connection has been disconnected. In this case
+        // we discard the packet;
+        if (this.ws) { 
+            this.ws.send(encodePacket(msg));
+        }
     }
 }
 

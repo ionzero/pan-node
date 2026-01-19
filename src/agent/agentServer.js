@@ -349,6 +349,8 @@ function handleWebSocket(ws, req, config) {
         let agent = agentRegistry.getAgent(ws.conn.id);
         if (!agent) return;
 
+        delete agent.ws;
+
         agent.set_status('disconnected');
         log.warn(`Agent ${ws.conn.id} disconnected without cleanup - starting resume timer`);
 
