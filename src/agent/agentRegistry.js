@@ -21,64 +21,63 @@ import crypto from 'crypto';
  * @returns {object} API for interacting with the registry.
  */
 export async function initialize(config = {}) {
-  const agents = new Map();
+    const agents = new Map();
 
-  /**
-   * Registers a new agent connection.
-   *
-   * Assigns a random auth key and stores both the connection and key.
-   *
-   * @param {object} conn - The agent connection object (must include `id`).
-   */
-  const registerAgent = (conn) => {
+    /**
+     * Registers a new agent connection.
+     *
+     * Assigns a random auth key and stores both the connection and key.
+     *
+     * @param {object} conn - The agent connection object (must include `id`).
+     */
+    const registerAgent = (conn) => {
 
-    agents.set(conn.id, conn);
-  };
+        agents.set(conn.id, conn);
+    };
 
-  /**
-   * Unregisters an agent connection by connection ID.
-   *
-   * @param {string} connId
-   */
-  const unregisterAgent = (connId) => {
-    agents.delete(connId);
-  };
+    /**
+     * Unregisters an agent connection by connection ID.
+     *
+     * @param {string} connId
+     */
+    const unregisterAgent = (connId) => {
+        agents.delete(connId);
+    };
 
-  /**
-   * Retrieves the registered agent connection by connection ID.
-   *
-   * @param {string} connId
-   * @returns {object|undefined}
-   */
-  const getAgent = (connId) => {
-    return agents.get(connId);
-  };
+    /**
+     * Retrieves the registered agent connection by connection ID.
+     *
+     * @param {string} connId
+     * @returns {object|undefined}
+     */
+    const getAgent = (connId) => {
+        return agents.get(connId);
+    };
 
-  /**
-   * Returns the current number of connected agents.
-   *
-   * @returns {number}
-   */
-  const getAgentCount = () => agents.size;
+    /**
+     * Returns the current number of connected agents.
+     *
+     * @returns {number}
+     */
+    const getAgentCount = () => agents.size;
 
-  /**
-   * Shuts down the registry and clears all state.
-   */
-  const shutdown = async () => {
-    agents.clear();
-    sessions.clear();
-  };
+    /**
+     * Shuts down the registry and clears all state.
+     */
+    const shutdown = async () => {
+        agents.clear();
+        sessions.clear();
+    };
 
-  return {
-    registerAgent,
-    unregisterAgent,
-    getAgent,
-    getAgentCount,
-    shutdown
-  };
+    return {
+        registerAgent,
+        unregisterAgent,
+        getAgent,
+        getAgentCount,
+        shutdown
+    };
 }
 
-export default { 
-  initialize 
+export default {
+    initialize
 };
-

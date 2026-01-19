@@ -17,153 +17,153 @@ const MAX_MSG_TYPES = 100;
  * @returns {object} Group manager interface
  */
 export async function initialize(config = {}) {
-  const groups = new Map(); // groupId → msgType → Set(connIds)
+    const groups = new Map(); // groupId → msgType → Set(connIds)
 
-  const agentSubscriptions = new Map(); // connId → groupId → Set(msgTypes)
+    const agentSubscriptions = new Map(); // connId → groupId → Set(msgTypes)
 
-  /**
-   * Registers a connection as a subscriber to specific msgTypes within a group.
-   *
-   * @param {string} connId - Connection ID of the agent.
-   * @param {string} groupId - Group to join.
-   * @param {string[]} msgTypes - Message types to subscribe to.
-   */
-  const joinGroup = (connId, groupId, msgTypes) => {
+    /**
+     * Registers a connection as a subscriber to specific msgTypes within a group.
+     *
+     * @param {string} connId - Connection ID of the agent.
+     * @param {string} groupId - Group to join.
+     * @param {string[]} msgTypes - Message types to subscribe to.
+     */
+    const joinGroup = (connId, groupId, msgTypes) => {
 
-    // JAYK TODO: join group should modify the msg types for the agent to match what was given.
-    // in other words, join reflects EXACTLY the types the agent is interested in, so 
-    // existing message_types that aren't in this join request should be removed.
-    
-    if (!Array.isArray(msgTypes) || msgTypes.length === 0) {
-      throw new Error('msgTypes must be a non-empty array');
-    }
+        // JAYK TODO: join group should modify the msg types for the agent to match what was given.
+        // in other words, join reflects EXACTLY the types the agent is interested in, so 
+        // existing message_types that aren't in this join request should be removed.
 
-    if (!groups.has(groupId)) {
-      groups.set(groupId, new Map());
-    }
-
-    if (!agentSubscriptions.has(connId)) {
-      agentSubscriptions.set(connId, new Map());
-    }
-
-    const groupMap = groups.get(groupId);
-
-    const agentGroupSubs = agentSubscriptions.get(connId);
-
-    if (!agentGroupSubs.has(groupId)) {
-      agentGroupSubs.set(groupId, new Set());
-    }
-
-    const existingTypes = agentGroupSubs.get(groupId);
-
-    msgTypes.forEach((msgType) => {
-      if (!groupMap.has(msgType)) {
-        groupMap.set(msgType, new Set());
-      }
-
-      groupMap.get(msgType).add(connId);
-
-      existingTypes.add(msgType);
-    });
-
-    if (existingTypes.size > MAX_MSG_TYPES) {
-      throw new Error('Exceeded max ' + MAX_MSG_TYPES + ' msg_types for this agent in this group');
-    }
-  };
-
-  /**
-   * Removes a connection from a specific group and unsubscribes it from all msgTypes in that group.
-   *
-   * @param {string} connId
-   * @param {string} groupId
-   */
-  const leaveGroup = (connId, groupId) => {
-    const agentGroupSubs = agentSubscriptions.get(connId);
-
-    const groupMap = groups.get(groupId);
-
-    if (!agentGroupSubs || !groupMap) {
-      return;
-    }
-
-    const msgTypes = agentGroupSubs.get(groupId);
-
-    if (msgTypes) {
-      for (const msgType of msgTypes) {
-        const set = groupMap.get(msgType);
-
-        if (set) {
-          set.delete(connId);
-
-          if (set.size === 0) {
-            groupMap.delete(msgType);
-          }
+        if (!Array.isArray(msgTypes) || msgTypes.length === 0) {
+            throw new Error('msgTypes must be a non-empty array');
         }
-      }
 
-      agentGroupSubs.delete(groupId);
-    }
+        if (!groups.has(groupId)) {
+            groups.set(groupId, new Map());
+        }
 
-    if (groupMap.size === 0) {
-      groups.delete(groupId);
-    }
+        if (!agentSubscriptions.has(connId)) {
+            agentSubscriptions.set(connId, new Map());
+        }
 
-    if (agentGroupSubs.size === 0) {
-      agentSubscriptions.delete(connId);
-    }
-  };
+        const groupMap = groups.get(groupId);
 
-  /**
-   * Returns the set of connection IDs subscribed to a given group and message type.
-   *
-   * @param {string} groupId
-   * @param {string} msgType
-   * @returns {Set<string>} connection IDs
-   */
-  const getGroupRecipients = (groupId, msgType) => {
-    const groupMap = groups.get(groupId);
+        const agentGroupSubs = agentSubscriptions.get(connId);
 
-    return groupMap?.get(msgType) || new Set();
-  };
+        if (!agentGroupSubs.has(groupId)) {
+            agentGroupSubs.set(groupId, new Set());
+        }
 
-  /**
-   * Returns a list of group IDs the given connection is subscribed to.
-   *
-   * @param {string} connId
-   * @returns {string[]} groupIds
-   */
-  const getAgentGroups = (connId) => {
-    const subs = agentSubscriptions.get(connId);
+        const existingTypes = agentGroupSubs.get(groupId);
 
-    return subs ? Array.from(subs.keys()) : [];
-  };
+        msgTypes.forEach((msgType) => {
+            if (!groupMap.has(msgType)) {
+                groupMap.set(msgType, new Set());
+            }
 
-  /**
-   * Removes a connection from all groups it has joined.
-   *
-   * @param {string} connId
-   */
-  const removeAgentFromAllGroups = (connId) => {
-    const groupIds = getAgentGroups(connId);
+            groupMap.get(msgType).add(connId);
 
-    for (const groupId of groupIds) {
-      leaveGroup(connId, groupId);
-    }
-  };
+            existingTypes.add(msgType);
+        });
 
-  return {
-    joinGroup,
-    leaveGroup,
-    getGroupRecipients,
-    getAgentGroups,
-    removeAgentFromAllGroups,
-    shutdown: async () => {
-      groups.clear();
-      agentSubscriptions.clear();
-    }
-  };
+        if (existingTypes.size > MAX_MSG_TYPES) {
+            throw new Error('Exceeded max ' + MAX_MSG_TYPES + ' msg_types for this agent in this group');
+        }
+    };
+
+    /**
+     * Removes a connection from a specific group and unsubscribes it from all msgTypes in that group.
+     *
+     * @param {string} connId
+     * @param {string} groupId
+     */
+    const leaveGroup = (connId, groupId) => {
+        const agentGroupSubs = agentSubscriptions.get(connId);
+
+        const groupMap = groups.get(groupId);
+
+        if (!agentGroupSubs || !groupMap) {
+            return;
+        }
+
+        const msgTypes = agentGroupSubs.get(groupId);
+
+        if (msgTypes) {
+            for (const msgType of msgTypes) {
+                const set = groupMap.get(msgType);
+
+                if (set) {
+                    set.delete(connId);
+
+                    if (set.size === 0) {
+                        groupMap.delete(msgType);
+                    }
+                }
+            }
+
+            agentGroupSubs.delete(groupId);
+        }
+
+        if (groupMap.size === 0) {
+            groups.delete(groupId);
+        }
+
+        if (agentGroupSubs.size === 0) {
+            agentSubscriptions.delete(connId);
+        }
+    };
+
+    /**
+     * Returns the set of connection IDs subscribed to a given group and message type.
+     *
+     * @param {string} groupId
+     * @param {string} msgType
+     * @returns {Set<string>} connection IDs
+     */
+    const getGroupRecipients = (groupId, msgType) => {
+        const groupMap = groups.get(groupId);
+
+        return groupMap?.get(msgType) || new Set();
+    };
+
+    /**
+     * Returns a list of group IDs the given connection is subscribed to.
+     *
+     * @param {string} connId
+     * @returns {string[]} groupIds
+     */
+    const getAgentGroups = (connId) => {
+        const subs = agentSubscriptions.get(connId);
+
+        return subs ? Array.from(subs.keys()) : [];
+    };
+
+    /**
+     * Removes a connection from all groups it has joined.
+     *
+     * @param {string} connId
+     */
+    const removeAgentFromAllGroups = (connId) => {
+        const groupIds = getAgentGroups(connId);
+
+        for (const groupId of groupIds) {
+            leaveGroup(connId, groupId);
+        }
+    };
+
+    return {
+        joinGroup,
+        leaveGroup,
+        getGroupRecipients,
+        getAgentGroups,
+        removeAgentFromAllGroups,
+        shutdown: async () => {
+            groups.clear();
+            agentSubscriptions.clear();
+        }
+    };
 }
 
-export default { 
-  initialize 
+export default {
+    initialize
 };
