@@ -37,17 +37,22 @@ const DEFAULT_AGENT_PORT = 5295;
 // 60KB payload limit + JSON header
 const MAX_MESSAGE_BYTES = MAX_JSON_ENVELOPE_SIZE + MAX_PAYLOAD_SIZE; 
 
-const cleanupTimeouts = new Map();
-const ACTIVE_SOCKETS = {};
-const PENDING_SOCKETS = {};
+const AgentServer = {
+    AGENT_SERVER_IDENTITY: {},
+    ACTIVE_SOCKETS: {},
+    PENDING_SOCKETS: {},
+    cleanupTimeouts: new Map(),
+};
+
+
 
 let get_server_identity;
 
 let set_server_identity = function (identity) {
-    let AGENT_SERVER_IDENTITY = identity;
+    AgentServer.AGENT_SERVER_IDENTITY = identity;
     
     get_server_identity = () => {
-        return AGENT_SERVER_IDENTITY;
+        return AgentServer.AGENT_SERVER_IDENTITY;
     };
     set_server_identity = () => {
       log.error("[agent_server] attempting to redefine server_identity, somebody is doing something they shouldn't.");
@@ -72,7 +77,7 @@ function handleWebSocket(ws, req, config) {
   ws.socket_id = uuidv4();
 
   // add this socket to our active socket list
-  PENDING_SOCKETS[ws.socket_id] = ws;
+  AgentServer.PENDING_SOCKETS[ws.socket_id] = ws;
 
   ws.lastErrorTimestamp = now;
   ws.connectTimestamp = now;
@@ -192,74 +197,90 @@ function handleWebSocket(ws, req, config) {
         } 
         // if we are here, we're past helo, so we can accept an auth call.
         if (msg.type === 'control' && msg.payload.msg_type === 'auth') {
-          const agentRegistry = panApp.use('agentRegistry');
-          const agentAuthManager = panApp.use('agentAuthManager');
-          //log.info('received auth request', msg.payload);
-
-          agentAuthManager.submitAuthRequest(msg.payload, (result) => { 
-              //console.log("AUTH RESULT", result);
-              if (!result.success) { 
+            const agentRegistry = panApp.use('agentRegistry');
+            const agentAuthManager = panApp.use('agentAuthManager');
+            //log.info('received auth request', msg.payload);
+          
+            // if the node id in the message isn't ours and isn't NULL_ID
+            // then the connection request is invalid and we close the connection.
+            if (msg.from.node_id != nodeId && msg.from.node_id != NULL_ID) {
                 sendToAgent(ws, createControlMessage('auth.failed', {
-                        message: result.error || "authorization failed"
+                    message: "invalid node id provided"
                 }));
-
                 return ws.close(); 
-              } 
-
-              let new_conn;
-              let final_auth_key;
-
-/*
-              // --- Resume flow --- 
-              if (msg.payload.auth_type === 'reconnect' && msg.payload.reconnect?.conn_id && msg.payload.reconnect?.auth_key) { 
-                new_conn = agentRegistry.resumeAgent(msg.payload.reconnect.conn_id, msg.payload.reconnect.auth_key); 
-
-                if (new_conn) { 
-                  new_conn.reconnect(ws); 
-
-                  const countdown_timeout = cleanupTimeouts.get(new_conn.id); 
-                  if (countdown_timeout) { 
-                    clearTimeout(countdown_timeout); 
-                    cleanupTimeouts.delete(new_conn.id); 
-                  } 
-
-                  final_auth_key = msg.payload.reconnect.auth_key;
-                } else { 
+            }
+        
+            agentAuthManager.submitAuthRequest(msg.payload, (auth_result) => {
+                //console.log("AUTH RESULT", auth_result);
+                if (!auth_result.success) {
                     sendToAgent(ws, createControlMessage('auth.failed', {
-                            message: 'Invalid resume credentials' 
-                        }
-                    ));
+                        message: auth_result.error || "authorization failed"
+                    }));
 
                     return ws.close();
-                } 
-              } else { 
-*/
-              // --- New session flow ---
-              const agentName = result.info?.agent_name || msg.payload.agent_name || 'unknown';
-              new_conn = new AgentConnection({ ws: ws, name: agentName, node_id: nodeId });
-              agentRegistry.registerAgent(new_conn);
+                }
 
-              ws.conn = new_conn; 
-              ws.conn_id = new_conn.id; 
-              ws.sendToAgent = function(data) {
-                  return sendToAgent(ws, data);
-              }
+                let final_auth_key;
+                let new_agent;
 
-              // remove this socket from the pending sockets because we have authenticated.
-              // move it to active sockets;
-              delete PENDING_SOCKETS[ws.socket_id];
-              ACTIVE_SOCKETS[ws.socket_id] = ws;
 
-              log.info(`[agentServer] Agent connected: conn_id=${new_conn.id} auth_type=${msg.payload.auth_type || 'standard'}`);
+                /* reconnect is entirely a node handled thing. 
+                 *          
+                 * If an authorization message arrives at a node with the correct node_id and 
+                 * an existing conn_id, and the existing conn is a) unoccupied and b) the token identity
+                 * matches the identity for the previous conn, then we can give them back their previous
+                 * connection id.  This is entirely a node-level decision.
+                 */
 
-              return sendToAgent(ws, createControlMessage('auth.ok', {
-                  node_id: nodeId, 
-                  conn_id: new_conn.id, 
-                  auth_key: final_auth_key, 
-                  auth_type: msg.payload.auth_type || 'standard' 
-                } 
-              ));
-          });
+                if (msg.from.node_id == nodeId && msg.from.conn_id != NULL_ID) {
+                    // this is a reconnect request.
+                    let possible_agent = agentRegistry.getAgent(msg.from.conn_id);
+                    console.log("RECONNECT: Possible agent: ", possible_agent);
+                    if (possible_agent && possible_agent.get_status() == 'disconnected' && auth_result.info.identifier == possible_agent.identifier) {
+                        new_agent = possible_agent;
+                        new_agent.ws = ws;
+                        // clean up the disconnect timeout.
+                        let timeout = AgentServer.cleanupTimeouts.get(new_agent.id);
+                        clearTimeout(timeout);
+                        AgentServer.cleanupTimeouts.delete(new_agent.id);
+                    }
+                }
+
+                if (!new_agent) {
+                    // if we don't have an agent already, we need to create one.
+                    // --- New session flow ---
+                    const agentName = auth_result.info?.agent_name || msg.payload.agent_name || 'unknown';
+                    const identifier = auth_result.info.identifier;
+                    new_agent = new AgentConnection({
+                        ws: ws,
+                        name: agentName,
+                        node_id: nodeId,
+                        identifier: identifier
+                    });
+                    agentRegistry.registerAgent(new_agent);
+                }
+
+                new_agent.set_status('connected');
+                ws.conn = new_agent;
+                ws.conn_id = new_agent.id;
+                ws.sendToAgent = function(data) {
+                    return sendToAgent(ws, data);
+                }
+
+                // remove this socket from the pending sockets because we have authenticated.
+                // move it to active sockets;
+                delete AgentServer.PENDING_SOCKETS[ws.socket_id];
+                AgentServer.ACTIVE_SOCKETS[ws.socket_id] = ws;
+
+                log.info(`[agentServer] Agent connected: conn_id=${new_agent.id} auth_type=${msg.payload.auth_type || 'standard'}`);
+
+                return sendToAgent(ws, createControlMessage('auth.ok', {
+                    node_id: nodeId,
+                    conn_id: new_agent.id,
+                    auth_key: final_auth_key,
+                    auth_type: msg.payload.auth_type || 'standard'
+                }));
+            });
 
           return;
         }
@@ -313,22 +334,22 @@ function handleWebSocket(ws, req, config) {
    * Handles socket close: gives agent a 2 minute window to reconnect.
    */
   ws.on('close', () => {
-    if (ws.conn?.type === 'agent') {
       const agentRegistry = panApp.use('agentRegistry');
 
-      if (!agentRegistry.getAgent(ws.conn.id)) return;
+      let agent = agentRegistry.getAgent(ws.conn.id);
+      if (!agent) return;
 
+      agent.set_status('disconnected');
       log.warn(`Agent ${ws.conn.id} disconnected without cleanup - starting resume timer`);
 
       const countdown_timeout = setTimeout(() => {
-        cleanupTimeouts.delete(ws.conn.id);
+        AgentServer.cleanupTimeouts.delete(ws.conn.id);
         cleanupAgent(ws.conn);
       }, 2 * 60 * 1000);
 
-      cleanupTimeouts.set(ws.conn.id, countdown_timeout);
-      delete PENDING_SOCKETS[ws.socket_id];
-      delete ACTIVE_SOCKETS[ws.socket_id];
-    }
+      AgentServer.cleanupTimeouts.set(ws.conn.id, countdown_timeout);
+      delete AgentServer.PENDING_SOCKETS[ws.socket_id];
+      delete AgentServer.ACTIVE_SOCKETS[ws.socket_id];
   });
 }
 
@@ -337,14 +358,14 @@ async function performServerMaintenance(config) {
 
     let now = Date.now();
     log.debug('Performing Server Maintenance at ' + Math.floor(now/1000));
-    Object.keys(PENDING_SOCKETS).forEach((socket_id) => {
-        let ws = PENDING_SOCKETS[socket_id];
+    Object.keys(AgentServer.PENDING_SOCKETS).forEach((socket_id) => {
+        let ws = AgentServer.PENDING_SOCKETS[socket_id];
 
         if (!ws.helo) {
             if (now > ws.heloDeadline) {
                 log.error('Closing socket ' + socket_id + ': helo timeout.');
                 ws.close();
-                delete PENDING_SOCKETS[socket_id];
+                delete AgentServer.PENDING_SOCKETS[socket_id];
             }
             return;
         }
@@ -352,7 +373,7 @@ async function performServerMaintenance(config) {
         if (!ws.conn && ws.authDeadline && now > ws.authDeadline) {
             log.error('Closing socket ' + socket_id + ': auth timeout.');
             ws.close();
-            delete PENDING_SOCKETS[socket_id];
+            delete AgentServer.PENDING_SOCKETS[socket_id];
         }
     });
 }
@@ -402,8 +423,8 @@ export function sendToAgent(ws, data) {
  */
 export async function initialize(config = {}) {
 
-  console.warn(JSON.stringify(config));
-  log.info(`agent server config is: `+ JSON.stringify(config));
+  //console.warn(JSON.stringify(config));
+  //log.info(`agent server config is: `+ JSON.stringify(config));
   try {
       const raw = fs.readFileSync(config.identity.identity_file, 'utf-8'); // Read file as UTF-8 text
       let agentServerIdentity = JSON5.parse(raw); // Parse JSON5 into JS object
@@ -421,8 +442,9 @@ export async function initialize(config = {}) {
       throw new Error(e);
   }
 
-  const httpServer = createServer();
-  const wss = new WebSocketServer({ server: httpServer });
+  AgentServer.httpServer = createServer();
+  const wss = new WebSocketServer({ server: AgentServer.httpServer });
+  AgentServer.wss = wss;
   const port = config.port || DEFAULT_AGENT_PORT;
   let maintenanceInterval;
 
@@ -433,25 +455,25 @@ export async function initialize(config = {}) {
     handleWebSocket(ws, req, config);
   });
 
-  httpServer.listen(port, () => {
+  AgentServer.httpServer.listen(port, () => {
     log.info(`[agent] PAN node listening for agents on ws://localhost:${port}`);
   });
 
-  maintenanceInterval = setInterval(() => { 
+  AgentServer.maintenanceInterval = setInterval(() => { 
     performServerMaintenance(config);
   }, 5000);
 
-  return {
-    shutdown: async () => {
+
+  AgentServer.shutdown = async () => {
       log.info('[agent] Shutting down agent WebSocket server...');
-      clearInterval(maintenanceInterval);
+      clearInterval(AgentServer.maintenanceInterval);
       return new Promise((resolve, reject) => {
         wss.close((err) => {
           if (err) {
             log.error('[agent] Error closing WebSocket server:', err);
             reject(err);
           } else {
-            httpServer.close((err2) => {
+            SUPER.httpServer.close((err2) => {
               if (err2) {
                 log.error('[agent] Error closing HTTP server:', err2);
                 reject(err2);
@@ -463,15 +485,16 @@ export async function initialize(config = {}) {
           }
         });
       });
-    },
-    getStatus: () => {
+  };
+  AgentServer.getStatus= () => {
       const agentRegistry = panApp.use('agentRegistry');
       return {
         port,
         connectedAgents: agentRegistry.getAgentCount?.() || 0
       };
-    }
   };
+
+  return AgentServer;
 }
 
 export default { 

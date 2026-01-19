@@ -39,8 +39,17 @@ export default class AgentConnection {
         this.name= options.name || "agent " + conn_id;
         this.ws = options.ws;
         this.groups= new Map();
+        this.identifier = options.identifier || uuidv4();
 
         return this;
+    }
+
+    set_status(status) {
+        this.status = status;
+    }
+
+    get_status() {
+        return this.status;
     }
 
     record_group_join(group_id, msg_types) {

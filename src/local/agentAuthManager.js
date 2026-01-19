@@ -225,7 +225,8 @@ async function performLocalAuth(authPayload, methodConfig) {
             success: true,
             info: {
                 agent_name: decoded.identifier || decoded.iss,
-                vouchsafe_id: decoded.iss
+                vouchsafe_id: decoded.iss,
+                identifier: decoded.iss
             },
             token: decoded
         };
