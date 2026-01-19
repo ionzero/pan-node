@@ -138,12 +138,6 @@ function handleWebSocket(ws, req, config) {
             try {
                 msg = decodePacket(msgBuffer);
                 //log.warn('inbound-msg: ', msg);
-                if (msg.type == 'control') {
-                    // control messages are the only ones we decode the payload for.
-                    let payload = JSON.parse(new TextDecoder().decode(msg.payload));
-                    msg.payload = payload;
-                }
-                //log.warn('inbound-msg: ', msg);
             } catch (e) {
                 log.warn(`Agent ${ws.conn_id} sent a bad packet: `, msgBuffer);
                 log.warn(e);
@@ -175,6 +169,18 @@ function handleWebSocket(ws, req, config) {
 
             // --- Handle authentication if not already authed ---
             if (!ws.conn) {
+                if (msg.from.node_id != nodeId && msg.from.node_id != NULL_ID) {
+                    log.error(`non-connected client tried to send with an invalid node_id, closing connection`);
+                    ws.close();
+                    return;
+                }
+                // I'd really like to NOT decode the payload unless we know there is 
+                // a reason / legit. Not sure if that's possible.
+                if (msg.type == 'control') {
+                    // decode the payload for this control message
+                    let payload = JSON.parse(new TextDecoder().decode(msg.payload));
+                    msg.payload = payload;
+                }
                 if (!ws.helo) {
                     // The first message we have to receive is a helo.
                     // We ignore the body of a helo and just respond with who we
@@ -206,8 +212,9 @@ function handleWebSocket(ws, req, config) {
                     }
                 }
 
-                // if we are here, we're past helo, so we can accept an auth call.
+                // if we are here, we're past helo, but we don't have a connection, so we can accept an auth call.
                 if (msg.type === 'control' && msg.payload.msg_type === 'auth') {
+                    // decode the payload for this control message
                     const agentRegistry = panApp.use('agentRegistry');
                     const agentAuthManager = panApp.use('agentAuthManager');
                     //log.info('received auth request', msg.payload);
@@ -303,12 +310,12 @@ function handleWebSocket(ws, req, config) {
             }
 
             // --- At this point, the agent is authenticated ---
-            const conn = ws.conn;
+//            const conn = ws.conn;
 
             const agentRouter = panApp.use('agentRouter');
 
             // Verify sender identity
-            if (msg.from.conn_id != conn.id) {
+            if (msg.from.conn_id != ws.conn.id) {
                 log.error(`Agent ${ws.conn.id} tried to send with a different conn_id, closing connection`);
                 ws.close();
                 return;
@@ -323,10 +330,10 @@ function handleWebSocket(ws, req, config) {
             // Rewrite msg.from to be authoritative
             msg.from = {
                 node_id: nodeId,
-                conn_id: conn.id
+                conn_id: ws.conn.id
             };
 
-            await agentRouter.handleMessage(conn, msg);
+            await agentRouter.handleMessage(ws.conn, msg);
 
         } catch (err) {
             log.error(err);
@@ -346,20 +353,22 @@ function handleWebSocket(ws, req, config) {
     ws.on('close', () => {
         const agentRegistry = panApp.use('agentRegistry');
 
-        let agent = agentRegistry.getAgent(ws.conn.id);
-        if (!agent) return;
+        if (ws.conn) { 
+            let agent = agentRegistry.getAgent(ws.conn?.id);
+            if (!agent) return;
 
-        delete agent.ws;
+            delete agent.ws;
 
-        agent.set_status('disconnected');
-        log.warn(`Agent ${ws.conn.id} disconnected without cleanup - starting resume timer`);
+            agent.set_status('disconnected');
+            log.warn(`Agent ${ws.conn.id} disconnected without cleanup - starting resume timer`);
 
-        const countdown_timeout = setTimeout(() => {
-            AgentServer.cleanupTimeouts.delete(ws.conn.id);
-            cleanupAgent(ws.conn);
-        }, 2 * 60 * 1000);
+            const countdown_timeout = setTimeout(() => {
+                AgentServer.cleanupTimeouts.delete(ws.conn.id);
+                cleanupAgent(ws.conn);
+            }, 2 * 60 * 1000);
 
-        AgentServer.cleanupTimeouts.set(ws.conn.id, countdown_timeout);
+            AgentServer.cleanupTimeouts.set(ws.conn.id, countdown_timeout);
+        }
         delete AgentServer.PENDING_SOCKETS[ws.socket_id];
         delete AgentServer.ACTIVE_SOCKETS[ws.socket_id];
     });

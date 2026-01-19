@@ -41,6 +41,9 @@ export async function initialize(config = {}) {
 
             switch (msg.type) {
                 case 'control':
+                    // control messages are the only ones we decode the payload for.
+                    let payload = JSON.parse(new TextDecoder().decode(msg.payload));
+                    msg.payload = payload;
                     return agentControl.processControl(conn, msg);
 
                 case 'broadcast':
