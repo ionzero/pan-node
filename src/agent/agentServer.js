@@ -36,11 +36,21 @@ const DEFAULT_AGENT_PORT = 5295;
 
 // 60KB payload limit + JSON header
 const MAX_MESSAGE_BYTES = MAX_JSON_ENVELOPE_SIZE + MAX_PAYLOAD_SIZE; 
+const DEFAULT_CONNECT_TIMEOUT = 3;
+const DEFAULT_AUTH_TIMEOUT = 10;
 
 const AgentServer = {
     AGENT_SERVER_IDENTITY: {},
     ACTIVE_SOCKETS: {},
     PENDING_SOCKETS: {},
+    config: {
+        port: DEFAULT_AGENT_PORT, // Default agent connection port
+        maintenance_interval: 5,
+        connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+        auth_timeout: DEFAULT_AUTH_TIMEOUT,
+        allow_reconnect: true,
+        reconnect_timeout: 120,
+    },
     cleanupTimeouts: new Map(),
 };
 
@@ -81,7 +91,7 @@ function handleWebSocket(ws, req, config) {
 
   ws.lastErrorTimestamp = now;
   ws.connectTimestamp = now;
-  ws.heloDeadline = now + ((config.connect_timeout || 3) * 1000);
+  ws.heloDeadline = now + ((config.connect_timeout || DEFAULT_AUTH_TIMEOUT) * 1000);
   ws.msg_errors = 0;
   ws.conn_id = 'unknown';
   ws.node_id = nodeId;
@@ -187,7 +197,7 @@ function handleWebSocket(ws, req, config) {
                     helo_token: helo_token
                 }));
                 ws.helo = true;
-                ws.authDeadline = now + ((config.auth_timeout || 10) * 1000);
+                ws.authDeadline = now + ((config.auth_timeout || DEFAULT_AUTH_TIMEOUT) * 1000);
                 return;
             } else {
                 // no messages allowed until after helo is sent. Close connection.
@@ -195,6 +205,7 @@ function handleWebSocket(ws, req, config) {
                 return ws.close();
             }
         } 
+
         // if we are here, we're past helo, so we can accept an auth call.
         if (msg.type === 'control' && msg.payload.msg_type === 'auth') {
             const agentRegistry = panApp.use('agentRegistry');
@@ -423,78 +434,91 @@ export function sendToAgent(ws, data) {
  */
 export async function initialize(config = {}) {
 
-  //console.warn(JSON.stringify(config));
-  //log.info(`agent server config is: `+ JSON.stringify(config));
-  try {
-      const raw = fs.readFileSync(config.identity.identity_file, 'utf-8'); // Read file as UTF-8 text
-      let agentServerIdentity = JSON5.parse(raw); // Parse JSON5 into JS object
-      let identity = {
-        ...config.identity,
-        identity: {
-            ...agentServerIdentity
+    let config_options = [
+        'port', 
+        'maintenance_interval', 
+        'connect_timeout', 
+        'auth_timeout',
+        'allow_reconnect', 
+        'reconnect_timeout', 
+    ];
+    // override default config with provided config options
+    config_options.forEach( (key) => {
+        if (typeof config[key] != 'undefined') {
+            AgentServer.config[key] = config[key];
         }
-      };
-      delete identity.identity_file;
-      set_server_identity(identity);
-      agentServerIdentity = {};
-  } catch(e) {
-      log.warn(`Agent server failed to load server identity: ${e}`);
-      throw new Error(e);
-  }
+    });
+    //console.warn(JSON.stringify(config));
+    //log.info(`agent server config is: `+ JSON.stringify(config));
+    try {
+        const raw = fs.readFileSync(config.identity.identity_file, 'utf-8'); // Read file as UTF-8 text
+        let agentServerIdentity = JSON5.parse(raw); // Parse JSON5 into JS object
+        let identity = {
+            ...config.identity,
+            identity: {
+                ...agentServerIdentity
+            }
+        };
+        delete identity.identity_file;
+        set_server_identity(identity);
+        agentServerIdentity = {};
+    } catch (e) {
+        log.warn(`Agent server failed to load server identity: ${e}`);
+        throw new Error(e);
+    }
 
-  AgentServer.httpServer = createServer();
-  const wss = new WebSocketServer({ server: AgentServer.httpServer });
-  AgentServer.wss = wss;
-  const port = config.port || DEFAULT_AGENT_PORT;
-  let maintenanceInterval;
+    AgentServer.httpServer = createServer();
+    const wss = new WebSocketServer({
+        server: AgentServer.httpServer
+    });
+    AgentServer.wss = wss;
+    let maintenanceInterval;
+
+    wss.on('connection', (ws, req) => {
+        log.info('Incoming WebSocket connection');
+        handleWebSocket(ws, req, AgentServer.config);
+    });
+
+    AgentServer.httpServer.listen(AgentServer.config.port, () => {
+        log.info(`[agent] PAN node listening for agents on ws://localhost:${AgentServer.config.port}`);
+    });
+
+    AgentServer.maintenanceInterval = setInterval(() => {
+        performServerMaintenance(AgentServer.config);
+    }, AgentServer.config.maintenance_interval * 1000);
 
 
-
-  wss.on('connection', (ws, req) => {
-    log.info('Incoming WebSocket connection');
-    handleWebSocket(ws, req, config);
-  });
-
-  AgentServer.httpServer.listen(port, () => {
-    log.info(`[agent] PAN node listening for agents on ws://localhost:${port}`);
-  });
-
-  AgentServer.maintenanceInterval = setInterval(() => { 
-    performServerMaintenance(config);
-  }, 5000);
-
-
-  AgentServer.shutdown = async () => {
-      log.info('[agent] Shutting down agent WebSocket server...');
-      clearInterval(AgentServer.maintenanceInterval);
-      return new Promise((resolve, reject) => {
-        wss.close((err) => {
-          if (err) {
-            log.error('[agent] Error closing WebSocket server:', err);
-            reject(err);
-          } else {
-            SUPER.httpServer.close((err2) => {
-              if (err2) {
-                log.error('[agent] Error closing HTTP server:', err2);
-                reject(err2);
-              } else {
-                log.info('[agent] Agent server fully shut down');
-                resolve();
-              }
+    AgentServer.shutdown = async () => {
+        log.info('[agent] Shutting down agent WebSocket server...');
+        clearInterval(AgentServer.maintenanceInterval);
+        return new Promise((resolve, reject) => {
+            wss.close((err) => {
+                if (err) {
+                    log.error('[agent] Error closing WebSocket server:', err);
+                    reject(err);
+                } else {
+                    AgentServer.httpServer.close((err2) => {
+                        if (err2) {
+                            log.error('[agent] Error closing HTTP server:', err2);
+                            reject(err2);
+                        } else {
+                            log.info('[agent] Agent server fully shut down');
+                            resolve();
+                        }
+                    });
+                }
             });
-          }
         });
-      });
-  };
-  AgentServer.getStatus= () => {
-      const agentRegistry = panApp.use('agentRegistry');
-      return {
-        port,
-        connectedAgents: agentRegistry.getAgentCount?.() || 0
-      };
-  };
+    };
+    AgentServer.getStatus = () => {
+        const agentRegistry = panApp.use('agentRegistry');
+        return {
+            port: AgentServer.config.port,
+            connectedAgents: agentRegistry.getAgentCount(),
+        };
+    };
 
-  return AgentServer;
+    return AgentServer;
 }
 
 export default { 
