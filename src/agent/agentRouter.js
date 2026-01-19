@@ -14,6 +14,9 @@ import panApp from '../panApp.js';
 import { log } from '../utils/log.js';
 import nodeMessages from '../utils/nodeMessages.js';
 import agentControl from './agentControl.js';
+import { createControlMessage, createErrorMessage } from './agentMessages.js';
+
+console.log('NODEMESSAGES:', nodeMessages);
 
 /**
  * Initializes the agent router and returns the message handling interface.
@@ -47,7 +50,7 @@ export async function initialize(config = {}) {
                     return router.deliverDirect(conn, msg);
 
                 default:
-                    return conn.sendError(`Unknown message type: ${msg.type}`, msg);
+                    return conn.send(createErrorMessage(`Unknown message type: ${msg.type}`, { in_reply_to: msg.msg_id }));
             }
         },
 
@@ -107,7 +110,7 @@ export async function initialize(config = {}) {
             const agentRegistry = panApp.use('agentRegistry');
 
             if (!to || typeof to !== 'object' || !to.node_id || !to.conn_id) {
-                return fromConn.sendError('invalid "to" field in direct message', msg);
+                return fromConn.send(createErrorMessage('invalid "to" field in direct message', { in_reply_to: msg.msg_id }));
             }
 
             if (to.node_id === nodeId) {

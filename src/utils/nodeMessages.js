@@ -1,38 +1,12 @@
 // node/nodeMessages.js
 const handlers = new Map();
 import { log } from '../utils/log.js';
+import { attachDispatcher } from '@ionzero/dispatcher';
 
-function on(eventName, fn) {
-  if (!handlers.has(eventName)) {
-    handlers.set(eventName, []);
-  }
-  handlers.get(eventName).push(fn);
-}
+// nodeMessages is just a simple dispatcher for relaying between components of the pan-node
+//
+export const nodeMessages = {};
 
-function off(eventName, fn) {
-  if (!handlers.has(eventName)) return;
-  handlers.set(
-    eventName,
-    handlers.get(eventName).filter(handler => handler !== fn)
-  );
-}
+attachDispatcher(nodeMessages);
 
-function emit(eventName, payload) {
-  if (!handlers.has(eventName)) return;
-
-  handlers.get(eventName).forEach(fn => {
-    setImmediate(() => {
-      try {
-        fn(payload);
-      } catch (err) {
-        log.error(`Error in nodeMessages handler for "${eventName}":`, err);
-      }
-    });
-  });
-}
-
-export default { 
-  on, 
-  off, 
-  emit 
-};
+export default nodeMessages;
