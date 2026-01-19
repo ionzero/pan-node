@@ -14,7 +14,7 @@ export function createControlMessage(msg_type, payload, msg_id) {
         msg_id: msg_id || uuidv4()
     };
 
-    console.log(new_msg);
+    //console.log(new_msg);
     return new_msg;
 }
 

@@ -59,22 +59,21 @@ export async function initialize(config = {}) {
      * @param {object} msg - Broadcast message.
      */
     deliverBroadcast(fromConn, msg) {
-      const { group: groupId, msg_type: msgType } = msg;
+      const { group_id: groupId, msg_type: msgType } = msg;
 
       const nodeId = panApp.getNodeId();
       const groupManager = panApp.use('groupManager');
       const agentRegistry = panApp.use('agentRegistry');
 
-      const recipients = groupManager.getGroupRecipients(groupId, msgType);
+      const recipients = groupManager.getGroupRecipients(msg.to.group_id, msg.to.message_type);
 
       if (!recipients || recipients.size === 0) {
-        log.debug(`broadcast: no local recipients for ${msgType} in ${groupId}`);
+        log.debug(`broadcast: no local recipients for ${msg.to.message_type} in ${msg.to.group_id}`);
       } else {
         for (const connId of recipients) {
           if (connId === fromConn.id) {
             continue;
           }
-
           const target = agentRegistry.getAgent(connId);
 
           if (target) {

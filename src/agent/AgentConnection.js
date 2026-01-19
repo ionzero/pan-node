@@ -11,7 +11,6 @@
  */
 
 import { v4 as uuidv4 } from 'uuid';
-import { log } from '../utils/log.js';
 import { 
     MAX_PAYLOAD_SIZE, 
     MAX_JSON_ENVELOPE_SIZE, 
@@ -41,7 +40,7 @@ export default class AgentConnection {
         this.ws = options.ws;
         this.groups= new Map();
 
-        return conn;
+        return this;
     }
 
     record_group_join(group_id, msg_types) {
@@ -50,6 +49,10 @@ export default class AgentConnection {
 
     record_group_leave(group_id) {
         this.groups.delete(group_id);
+    }
+
+    send(msg) {
+        this.ws.send(encodePacket(msg));
     }
 }
 

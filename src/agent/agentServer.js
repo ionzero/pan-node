@@ -89,7 +89,7 @@ function handleWebSocket(ws, req, config) {
   ws.on('message', async (msgBuffer) => {
     const now = Date.now();
     const spamResult = spamProtector.track(ws, spamConfig);
-    console.log('packet-length: ', msgBuffer.length);
+    //console.log('packet-length: ', msgBuffer.length);
 
     // --- Spam check ---
     if (spamResult.violation) {
@@ -122,14 +122,15 @@ function handleWebSocket(ws, req, config) {
         let msg;
         try {
             msg = decodePacket(msgBuffer);
+            //log.warn('inbound-msg: ', msg);
             if (msg.type == 'control') {
                 // control messages are the only ones we decode the payload for.
                 let payload = JSON.parse(new TextDecoder().decode(msg.payload));
                 msg.payload = payload;
             }
-            log.warn('inbound-msg: ', msg);
+            //log.warn('inbound-msg: ', msg);
         } catch (e) {
-            log.warn(`Agent ${ws.conn_id} sent a bad packet: `, msg);
+            log.warn(`Agent ${ws.conn_id} sent a bad packet: `, msgBuffer);
             log.warn(e);
             ws.msg_errors++;
             ws.lastErrorTimestamp = now;
@@ -166,7 +167,7 @@ function handleWebSocket(ws, req, config) {
             // malicious or unknown servers.
             if (msg.type === 'control' && msg.payload.msg_type === 'helo') {
                 // send helo message with agent-server identity
-                log.warn(`Got helo`);
+                //log.warn(`Got helo`);
                 let server_identity = get_server_identity();
                 let helo_token = await createAttestation(server_identity.identity.urn, server_identity.identity.keypair, {
                     ...server_identity.helo_claims,
@@ -193,10 +194,10 @@ function handleWebSocket(ws, req, config) {
         if (msg.type === 'control' && msg.payload.msg_type === 'auth') {
           const agentRegistry = panApp.use('agentRegistry');
           const agentAuthManager = panApp.use('agentAuthManager');
-          log.info('received auth request', msg.payload);
+          //log.info('received auth request', msg.payload);
 
           agentAuthManager.submitAuthRequest(msg.payload, (result) => { 
-              console.log("AUTH RESULT", result);
+              //console.log("AUTH RESULT", result);
               if (!result.success) { 
                 sendToAgent(ws, createControlMessage('auth.failed', {
                         message: result.error || "authorization failed"
@@ -387,7 +388,7 @@ export function sendToAgent(ws, data) {
         new_data.msg_id = uuidv4();
     }
 
-    log.verbose("Sending Data:", new_data);
+    //log.verbose("Sending Data:", new_data);
 
     let packet_buffer = encodePacket(new_data);
 

@@ -90,7 +90,6 @@ export function submitAuthRequest(authPayload, callback) {
  * @param {object} authPayload
  */
 async function attemptAuth(authRequestId, authPayload) {
-    console.warn("Starting Auth:", authRequestId)
     const pending = pendingAuthRequests.get(authRequestId);
     if (!pending) return;
 
@@ -163,7 +162,6 @@ async function attemptAuth(authRequestId, authPayload) {
  * @param {object} result - Auth result (e.g., success, error, agent info)
  */
 function finishAuthRequest(authRequestId, result) {
-    console.warn("Finishing Auth:", authRequestId);
     const pending = pendingAuthRequests.get(authRequestId);
     if (!pending) return;
 

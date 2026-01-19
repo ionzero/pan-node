@@ -11,7 +11,7 @@ function handleJoinGroup(conn, msg) {
     const connId = conn.id;
     const { group, message_types } = msg.payload;
 
-    if (isUuid(group)) {
+    if (!isUuid(group)) {
         conn.ws.sendToAgent(createControlMessage('join_group_reply', {
             status: 'failed', 
             error: 'invalid_group_id',
@@ -38,26 +38,21 @@ function handleLeaveGroup(conn, msg) {
     const { group } = msg.payload;
 
 
-    if (typeof group !== 'string') {
-        return conn.sendControl({ 
-            msg_type: 'leave_group_reply', 
-            payload: { 
-                status: 'failed', 
-                error: 'invalid_group_id',
-                message: 'Invalid group ID provided'
-            }
-        }, msg);
+    if (!isUuid(group)) {
+        conn.ws.sendToAgent(createControlMessage('leave_group_reply', { 
+            status: 'failed', 
+            error: 'invalid_group_id',
+            message: 'Invalid group ID provided'
+        }));
+        return;
     }
 
     groupManager.leaveGroup(connId, group);
 
-    conn.sendControl({ 
-        msg_type: 'leave_group_reply', 
-        payload: { 
+    conn.ws.sendToAgent(createControlMessage('leave_group_reply', { 
             status: 'ok', 
             group 
-        }
-    }, msg);
+    }));
 
     log.info(`Agent ${connId} left group ${group}`);
 }
@@ -72,32 +67,28 @@ function handlePing(conn, msg) {
   const allowedKeys = ['dest_node_id', 'msg'];
   for (const key of Object.keys(payload)) {
     if (!allowedKeys.includes(key)) {
-      return conn.sendControl({
-        msg_type: 'ping_response',
-        payload: { error: `invalid field in payload: ${key}` }
-      }, msg);
+      return conn.ws.sendToAgent(createControlMessage('ping_response', { 
+          error: `invalid field in payload: ${key}` 
+      }));
     }
   }
 
   if (!isUuid(dest_node_id)) {
-    return conn.sendControl({
-      msg_type: 'ping_response',
-      payload: { error: 'dest_node_id must be a valid UUID' }
-    }, msg);
+      return conn.ws.sendToAgent(createControlMessage('ping_response', { 
+          error: 'dest_node_id must be a valid UUID' 
+      }));
   }
 
   if (typeof msg.ttl != 'number' || msg.ttl < 0 || msg.ttl > 255) {
-    return conn.sendControl({
-      msg_type: 'ping_response',
-      payload: { error: 'missing or invalid ttl provided' }
-    }, msg);
+    return conn.ws.sendToAgent(createControlMessage('ping_response', { 
+        error: 'missing or invalid ttl provided' 
+    }));
   }
 
   if (typeof pingMessage !== 'string' || pingMessage.length > 64) {
-    return conn.sendControl({
-      msg_type: 'ping_response',
-      payload: { error: 'msg must be a string of 64 characters or fewer' }
-    }, msg);
+    return conn.ws.sendToAgent(createControlMessage('ping_response', { 
+        error: 'msg must be a string of 64 characters or fewer' 
+    }));
   }
 
   // Valid ping — relay to peer router (via nodeMessages for async decoupling)
@@ -124,7 +115,7 @@ export function cleanupAgent(conn) {
 }
 
 export function processControl(conn, msg) {
-    switch(msg.msg_type) {
+    switch(msg.payload.msg_type) {
         case 'join_group':
             handleJoinGroup(conn, msg);
             break;
@@ -138,7 +129,7 @@ export function processControl(conn, msg) {
             handleDisconnect(conn, msg);
             break;
         default:
-            conn.sendError(`unknown agent message type: ${msg.msg_type}`, msg);
+            conn.ws.sendToAgent(createErrorMessage(`unknown agent message type: ${msg.payload.msg_type}`, msg));
             break;
     } 
 }
