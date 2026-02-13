@@ -16,7 +16,7 @@ import path from 'path';
 import JSON5 from 'json5';
 import { fileURLToPath } from 'node:url';
 import { initializeLogger, getLogger, log } from './utils/log.js';
-import panApp from './panApp.js';
+import panCore from './panCore.js';
 
 import nodeMessages from './utils/nodeMessages.js';
 import nodeServer from './node/nodeServer.js';
@@ -78,41 +78,41 @@ async function startNode(providedConfig = null) {
 
   // Initialize each subsystem with its respective config section
   log.info('🔧 Initializing peer registry...');
-  panApp.setSubsystem('peerRegistry', await peerRegistry.initialize(config.peer_registry || {}));
+  panCore.setSubsystem('peerRegistry', await peerRegistry.initialize(config.peer_registry || {}));
 
   log.info('🔧 Initializing special agent registry...');
-  panApp.setSubsystem('specialAgentRegistry', await specialAgentRegistry.initialize(config.special_agent_registry || {}));
+  panCore.setSubsystem('specialAgentRegistry', await specialAgentRegistry.initialize(config.special_agent_registry || {}));
 
   log.info('🔧 Initializing agent registry...');
-  panApp.setSubsystem('agentRegistry', await agentRegistry.initialize(config.agent_registry));
+  panCore.setSubsystem('agentRegistry', await agentRegistry.initialize(config.agent_registry));
 
   log.info('⤱  Initializing peer router...');
-  panApp.setSubsystem('nodeRouter', await nodeRouter.initialize(config.peer_router));
+  panCore.setSubsystem('nodeRouter', await nodeRouter.initialize(config.peer_router));
 
   log.info('🌐 Initializing peer server...');
-  panApp.setSubsystem('nodeServer', await nodeServer.initialize(config.peer_server));
+  panCore.setSubsystem('nodeServer', await nodeServer.initialize(config.peer_server));
   log.info('✅ Peer server ready');
 
   log.info('🔒  Initializing agent auth manager...');
-  panApp.setSubsystem('agentAuthManager', await agentAuthManager.initialize(config.agent_auth_manager || {}));
+  panCore.setSubsystem('agentAuthManager', await agentAuthManager.initialize(config.agent_auth_manager || {}));
 
   log.info('⚙  Initializing agent router...');
-  panApp.setSubsystem('agentRouter', await agentRouter.initialize(config.agent_router || {}));
+  panCore.setSubsystem('agentRouter', await agentRouter.initialize(config.agent_router || {}));
 
   log.info('🔧 Initializing group manager...');
-  panApp.setSubsystem('groupManager', await groupManager.initialize(config.group_manager));
+  panCore.setSubsystem('groupManager', await groupManager.initialize(config.group_manager));
 
   log.info('🌐 Initializing agent server...');
-  panApp.setSubsystem('agentServer', await agentServer.initialize(config.agent_server));
+  panCore.setSubsystem('agentServer', await agentServer.initialize(config.agent_server));
   log.info('✅ Agent server ready');
 
   nodeStarted = true;
 
   // Make PAN globally available
-  global.PAN = panApp;
+  global.PAN = panCore;
 
   log.info('⭕ PAN Node fully online');
-  return panApp;
+  return panCore;
 }
 
 /**
@@ -141,7 +141,7 @@ async function stopNode() {
 
   // Call shutdown on each subsystem that provides it
   subsystems.forEach((name) => {
-    const sub = panApp.use(name);
+    const sub = panCore.use(name);
     if (sub && typeof sub.shutdown === 'function') {
       log.info(`🚦 Stopping ${name}...`);
       shutdowns.push(sub.shutdown().catch((err) => {

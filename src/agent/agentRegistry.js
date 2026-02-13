@@ -11,7 +11,7 @@
  * as well as a shutdown method to clear the registry.
  */
 
-import panApp from '../panApp.js';
+import panCore from '../panCore.js';
 import crypto from 'crypto';
 
 /**

@@ -16,7 +16,7 @@ import { log, log_scrub } from '../utils/log.js';
 import { cleanupAgent } from './agentControl.js';
 import { createControlMessage, createErrorMessage } from './agentMessages.js';
 import AgentConnection  from './AgentConnection.js';
-import panApp from '../panApp.js';
+import panCore from '../panCore.js';
 import { createAttestation, validateVouchToken } from 'vouchsafe';
 import spamProtector from '../utils/spamProtector.js';
 import { 
@@ -82,7 +82,7 @@ function handleWebSocket(ws, req, config) {
     const SPAM_ERROR_RESET_WINDOW = spamConfig.error_reset_window * 1000 ?? 300000;
     const MAX_ERRORS_BEFORE_DISCONNECT = spamConfig.disconnect_threshold ?? 5;
 
-    const nodeId = panApp.getNodeId();
+    const nodeId = panCore.getNodeId();
     let now = Date.now();
     ws.socket_id = uuidv4();
 
@@ -215,8 +215,8 @@ function handleWebSocket(ws, req, config) {
                 // if we are here, we're past helo, but we don't have a connection, so we can accept an auth call.
                 if (msg.type === 'control' && msg.payload.msg_type === 'auth') {
                     // decode the payload for this control message
-                    const agentRegistry = panApp.use('agentRegistry');
-                    const agentAuthManager = panApp.use('agentAuthManager');
+                    const agentRegistry = panCore.use('agentRegistry');
+                    const agentAuthManager = panCore.use('agentAuthManager');
                     //log.info('received auth request', msg.payload);
 
                     // if the node id in the message isn't ours and isn't NULL_ID
@@ -312,7 +312,7 @@ function handleWebSocket(ws, req, config) {
             // --- At this point, the agent is authenticated ---
 //            const conn = ws.conn;
 
-            const agentRouter = panApp.use('agentRouter');
+            const agentRouter = panCore.use('agentRouter');
 
             // Verify sender identity
             if (msg.from.conn_id != ws.conn.id) {
@@ -351,7 +351,7 @@ function handleWebSocket(ws, req, config) {
      * Handles socket close: gives agent a 2 minute window to reconnect.
      */
     ws.on('close', () => {
-        const agentRegistry = panApp.use('agentRegistry');
+        const agentRegistry = panCore.use('agentRegistry');
 
         if (ws.conn) { 
             let agent = agentRegistry.getAgent(ws.conn?.id);
@@ -521,7 +521,7 @@ export async function initialize(config = {}) {
         });
     };
     AgentServer.getStatus = () => {
-        const agentRegistry = panApp.use('agentRegistry');
+        const agentRegistry = panCore.use('agentRegistry');
         return {
             port: AgentServer.config.port,
             connectedAgents: agentRegistry.getAgentCount(),

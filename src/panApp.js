@@ -1,4 +1,4 @@
-// panApp.js
+// panCore.js
 import nodeStatus from './node/nodeStatus.js';
 
 const pan = {};

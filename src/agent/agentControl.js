@@ -1,5 +1,5 @@
 // node/agentControl.js
-import panApp from '../panApp.js';
+import panCore from '../panCore.js';
 import { validate as isUuid } from 'uuid';
 import nodeMessages from '../utils/nodeMessages.js';
 import { createControlMessage, createErrorMessage } from './agentMessages.js';
@@ -7,7 +7,7 @@ import { log } from '../utils/log.js';
 
 // --- Message Handlers ---
 function handleJoinGroup(conn, msg) {
-    const groupManager = panApp.use('groupManager');
+    const groupManager = panCore.use('groupManager');
     const connId = conn.id;
     const {
         group,
@@ -36,7 +36,7 @@ function handleJoinGroup(conn, msg) {
 }
 
 function handleLeaveGroup(conn, msg) {
-    const groupManager = panApp.use('groupManager');
+    const groupManager = panCore.use('groupManager');
     const connId = conn.id;
     const { group } = msg.payload;
 
@@ -112,8 +112,8 @@ function handleDisconnect(conn, msg) {
 }
 
 export function cleanupAgent(conn) {
-    const groupManager = panApp.use('groupManager');
-    const agentRegistry = panApp.use('agentRegistry');
+    const groupManager = panCore.use('groupManager');
+    const agentRegistry = panCore.use('agentRegistry');
     log.info(`Cleaning up after agent ${conn.id}`);
 
     groupManager.removeAgentFromAllGroups(conn.id);

@@ -10,7 +10,7 @@
  * This module acts as the core message router for special agents.
  */
 
-import panApp from '../panApp.js';
+import panCore from '../panCore.js';
 import { log } from '../utils/log.js';
 import nodeMessages from '../utils/nodeMessages.js';
 import agentControl from './agentControl.js';
@@ -70,9 +70,9 @@ export async function initialize(config = {}) {
                 msg_type: msgType
             } = msg;
 
-            const nodeId = panApp.getNodeId();
-            const groupManager = panApp.use('groupManager');
-            const agentRegistry = panApp.use('agentRegistry');
+            const nodeId = panCore.getNodeId();
+            const groupManager = panCore.use('groupManager');
+            const agentRegistry = panCore.use('agentRegistry');
 
             const recipients = groupManager.getGroupRecipients(msg.to.group_id, msg.to.message_type);
 
@@ -109,8 +109,8 @@ export async function initialize(config = {}) {
          */
         deliverDirect(fromConn, msg) {
             const to = msg.to;
-            const nodeId = panApp.getNodeId();
-            const agentRegistry = panApp.use('agentRegistry');
+            const nodeId = panCore.getNodeId();
+            const agentRegistry = panCore.use('agentRegistry');
 
             if (!to || typeof to !== 'object' || !to.node_id || !to.conn_id) {
                 return fromConn.send(createErrorMessage('invalid "to" field in direct message', { in_reply_to: msg.msg_id }));
