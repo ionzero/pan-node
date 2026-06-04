@@ -21,6 +21,7 @@ import panCore from './panCore.js';
 import nodeMessages from './utils/nodeMessages.js';
 import nodeServer from './node/nodeServer.js';
 import nodeRouter from './node/nodeRouter.js';
+import switchPlane from './node/network/switchPlane.js';
 import agentRouter from './agent/agentRouter.js';
 import agentServer from './agent/agentServer.js';
 import groupManager from './agent/groupManager.js';
@@ -93,6 +94,9 @@ async function startNode(providedConfig = null) {
   panCore.setSubsystem('nodeServer', await nodeServer.initialize(config.peer_server));
   log.info('✅ Peer server ready');
 
+  log.info('🔁 Initializing switch plane...');
+  panCore.setSubsystem('switchPlane', await switchPlane.initialize(config.switch_plane || {}));
+
   log.info('🔒  Initializing agent auth manager...');
   panCore.setSubsystem('agentAuthManager', await agentAuthManager.initialize(config.agent_auth_manager || {}));
 
@@ -131,6 +135,7 @@ async function stopNode() {
   // List of subsystems that support shutdown
   const subsystems = [
     'nodeServer',
+    'switchPlane',
     'agentServer',
     'nodeRouter',
     'agentRouter',

@@ -4,9 +4,13 @@
     port: 5874,           // Default peer connection port
     max_connections: 1000, // Optional: limit for simultaneous peers
 
-    jwt_config: {
-      secret: 'supersecret-peer',      // Secret key used to verify peer JWTs
-      audience: 'pan-peer'             // Expected JWT audience for peers
+    identity: {
+      identity_file: 'node_server_identity.json' // Vouchsafe identity file for peer auth
+    },
+
+    peering: {
+      trusted_identities: [],
+      outbound_peers: []
     }
   },
 
