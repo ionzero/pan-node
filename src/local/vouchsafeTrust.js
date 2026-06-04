@@ -7,7 +7,7 @@
  * Usage:
  * const trust = getTrustValidator({ path: 'path/to/trusted.json', cache_time: 30 });
  * const result = await trust.validateToken(token);
- * const result = await trust.isTokenTrusted(token, tokens, ['agent-login']);
+ * const result = await trust.isTokenTrusted(token, tokens, ['actor-login']);
  */
 
 import fs from 'fs';

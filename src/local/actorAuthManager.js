@@ -1,12 +1,12 @@
 /**
- * agentAuthManager.js
+ * actorAuthManager.js
  *
- * Manages authentication requests for agents connecting to the network.
+ * Manages authentication requests for actors connecting to the network.
  *
- * Supports pluggable authentication methods (e.g. local, special-agent relay),
+ * Supports pluggable authentication methods (e.g. local, special-actor relay),
  * with retries, timeouts, and per-request callback handling.
  *
- * In the future, all auth requests will be relayed to a special agent and
+ * In the future, all auth requests will be relayed to a special actor and
  * validated via Vouchsafe tokens — this file will serve as the dispatcher.
  */
 
@@ -14,7 +14,7 @@ import { v4 as uuidv4 } from 'uuid';
 import jwt from 'jsonwebtoken';
 import { log } from '../utils/log.js';
 import { getTrustValidator } from './vouchsafeTrust.js';
-// import { relayAuthToAgent } from './relayAgent.js'; // Future: enable dynamic dispatch to an auth agent
+// import { relayAuthToActor } from './relayActor.js'; // Future: enable dynamic dispatch to an auth actor
 
 const pendingAuthRequests = new Map(); // auth_request_id → { callback, tries }
 const pendingConnectTimeouts = {}; // track auth timeouts
@@ -26,8 +26,8 @@ let config = {
     methods: {
         local: {
             type: 'local',
-            allow_untrusted_agents: true,
-            trusted_agents_config_file: "trusted_agents.json"
+            allow_untrusted_actors: true,
+            trusted_actors_config_file: "trusted_actors.json"
         }
     }
 };
@@ -35,7 +35,7 @@ let config = {
 let methods = {};
 
 /**
- * Initializes the agentAuthManager with configuration.
+ * Initializes the actorAuthManager with configuration.
  *
  * @param {object} userConfig - Optional override for default settings.
  * @returns {object} API for submitting authentication requests.
@@ -46,9 +46,9 @@ export async function initialize(userConfig = {}) {
         ...userConfig
     };
     // load the local trust validator on initialize
-    methods.local = getTrustValidator('local', { path: config.methods.local.trusted_agents_config_file });
+    methods.local = getTrustValidator('local', { path: config.methods.local.trusted_actors_config_file });
 
-    log.info('[agentAuthManager] Initialized with methods:', config.order.join(' → '));
+    log.info('[actorAuthManager] Initialized with methods:', config.order.join(' → '));
 
     return {
         shutdown,
@@ -57,7 +57,7 @@ export async function initialize(userConfig = {}) {
 }
 
 export async function shutdown() {
-    log.info('[agentAuthManager] Shutting Down')
+    log.info('[actorAuthManager] Shutting Down')
     // clean up connect timeouts on shutdown
     Object.keys(pendingConnectTimeouts).forEach((timeout) => {
         clearTimeout(timeout);
@@ -65,7 +65,7 @@ export async function shutdown() {
 }
 
 /**
- * Public entry point to authenticate an agent.
+ * Public entry point to authenticate an actor.
  * Registers a callback and starts the auth attempt process.
  *
  * @param {object} authPayload - Data provided by the client for authentication.
@@ -116,8 +116,8 @@ async function attemptAuth(authRequestId, authPayload) {
                 authPromise = performLocalAuth(authPayload, methodConfig);
                 break;
 
-            case 'special-agent':
-                authPromise = relayAuthToAgent(authRequestId, authPayload, methodConfig);
+            case 'special-actor':
+                authPromise = relayAuthToActor(authRequestId, authPayload, methodConfig);
                 break;
 
             default:
@@ -142,7 +142,7 @@ async function attemptAuth(authRequestId, authPayload) {
         console.log(err);
         log.error(err);
 
-        log.warn(`[agentAuthManager] Auth method '${methodName}' failed:`, err.message || err);
+        log.warn(`[actorAuthManager] Auth method '${methodName}' failed:`, err.message || err);
 
         if (pending.tries < config.max_tries) {
             attemptAuth(authRequestId, authPayload);
@@ -159,7 +159,7 @@ async function attemptAuth(authRequestId, authPayload) {
  * Finalizes an auth attempt by calling the registered callback.
  *
  * @param {string} authRequestId
- * @param {object} result - Auth result (e.g., success, error, agent info)
+ * @param {object} result - Auth result (e.g., success, error, actor info)
  */
 function finishAuthRequest(authRequestId, result) {
     const pending = pendingAuthRequests.get(authRequestId);
@@ -171,11 +171,11 @@ function finishAuthRequest(authRequestId, result) {
 }
 
 /**
- * Handles replies from an external agent providing the result of a delegated auth request.
+ * Handles replies from an external actor providing the result of a delegated auth request.
  *
- * @param {object} msg - The relay message from the auth agent.
+ * @param {object} msg - The relay message from the auth actor.
  */
-export function handleAuthAgentReply(msg) {
+export function handleAuthActorReply(msg) {
     const { auth_request_id, success, node_id, conn_id, auth_key } = msg.payload;
 
     finishAuthRequest(auth_request_id, {
@@ -220,11 +220,11 @@ async function performLocalAuth(authPayload, methodConfig) {
     }
 
 //    log.warn("XXXXX", methodConfig);
-    if (methodConfig.allow_untrusted_agents) {
+    if (methodConfig.allow_untrusted_actors) {
         return {
             success: true,
             info: {
-                agent_name: decoded.identifier || decoded.iss,
+                actor_name: decoded.identifier || decoded.iss,
                 vouchsafe_id: decoded.iss,
                 identifier: decoded.iss
             },
@@ -236,18 +236,18 @@ async function performLocalAuth(authPayload, methodConfig) {
     let trustResult;
     // If we are here, the token validated, but we don't know if we trust it.
     try {
-        trustResult = await methods.local.isTokenTrusted(authPayload.token, authPayload.tokens, ['agent-connect']);
+        trustResult = await methods.local.isTokenTrusted(authPayload.token, authPayload.tokens, ['actor-connect']);
         if (trustResult.trusted) {
             return {
                 success: true,
                 info: {
-                    agent_name: trustResult.decoded.identifier || trustResult.decoded.iss,
+                    actor_name: trustResult.decoded.identifier || trustResult.decoded.iss,
                     vouchsafe_id: trustResult.decoded.iss
                 },
                 token: trustResult.decoded
             };
         } else {
-            log.warn('Local auth failed, issuer not trusted for agent-connect. ');
+            log.warn('Local auth failed, issuer not trusted for actor-connect. ');
             return {
                 success: false,
                 error: 'Access Denied'
@@ -271,22 +271,22 @@ async function performLocalAuth(authPayload, methodConfig) {
 // --- Stubbed out relay method for future implementation ---
 
 /**
- * Placeholder for relaying auth requests to an external agent.
+ * Placeholder for relaying auth requests to an external actor.
  *
- * Future: send request to special agent that verifies Vouchsafe token.
+ * Future: send request to special actor that verifies Vouchsafe token.
  *
  * @param {string} authRequestId
  * @param {object} authPayload
  * @param {object} methodConfig
  */
-export async function relayAuthToAgent(authRequestId, authPayload, methodConfig) {
-    // TODO: Implement actual agent relay logic for Vouchsafe verification
-    throw new Error('No agent available');
+export async function relayAuthToActor(authRequestId, authPayload, methodConfig) {
+    // TODO: Implement actual actor relay logic for Vouchsafe verification
+    throw new Error('No actor available');
 }
 
 export default { 
     initialize,
     shutdown,
     submitAuthRequest,
-    handleAuthAgentReply
+    handleAuthActorReply
 };
