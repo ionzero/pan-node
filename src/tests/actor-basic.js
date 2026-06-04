@@ -10,13 +10,13 @@ import {
 const NULL_ID = '00000000-0000-0000-0000-000000000000';
 
 const TEST_PEER_PORT = 5874;
-const TEST_AGENT_PORT = 5295;
+const TEST_ACTOR_PORT = 5295;
 
-describe('Agent Agent Behavior (Direct Messaging)', function() {
-    let wsAgent;
+describe('Actor Actor Behavior (Direct Messaging)', function() {
+    let wsActor;
     let connId;
     let nodeId;
-    let agentIdentity;
+    let actorIdentity;
     let loginToken;
 
     before(async function() {
@@ -25,8 +25,8 @@ describe('Agent Agent Behavior (Direct Messaging)', function() {
                 port: TEST_PEER_PORT, 
                 trusted_peers_config_file: "data/trusted_peers.json"
             },
-            agent_server: { 
-                port: TEST_AGENT_PORT,
+            actor_server: { 
+                port: TEST_ACTOR_PORT,
                 enable_compression: true, // Enable WebSocket compression
                 connect_timeout: 3,
                 identity: {
@@ -37,42 +37,42 @@ describe('Agent Agent Behavior (Direct Messaging)', function() {
                 }
             },
             peer_router: {},
-            agent_router: {},
+            actor_router: {},
             group_manager: {},
-            agent_registry: {},
-            agent_auth_manager: {
+            actor_registry: {},
+            actor_auth_manager: {
                 order: ['local'],
                 max_tries: 2,
                 timeout_ms: 3000,
                 methods: {
                     local: {
                         type: "local",
-                        allow_untrusted_agents: true,
-                        trusted_agents_config_file: "data/trusted_agents.json"                                                                                       
+                        allow_untrusted_actors: true,
+                        trusted_actors_config_file: "data/trusted_actors.json"                                                                                       
                     }   
                 }
             },
             logging: { level: 'warn' }
         });
-        agentIdentity = await createVouchsafeIdentity('agent-alice');
-        loginToken = await createAttestation(agentIdentity.urn, agentIdentity.keypair, {
-            purpose: 'agent-connect',
-            identifier: 'agent alice'
+        actorIdentity = await createVouchsafeIdentity('actor-alice');
+        loginToken = await createAttestation(actorIdentity.urn, actorIdentity.keypair, {
+            purpose: 'actor-connect',
+            identifier: 'actor alice'
         });
 
     });
 
     after(async function() {
-        if (wsAgent && wsAgent.readyState === WebSocket.OPEN) {
-            wsAgent.close();
+        if (wsActor && wsActor.readyState === WebSocket.OPEN) {
+            wsActor.close();
         }
         await stopNode();
     });
 
-    it('should connect and authenticate agent WebSocket', function(done) {
-        wsAgent = new WebSocket(`ws://localhost:${TEST_AGENT_PORT}`);
+    it('should connect and authenticate actor WebSocket', function(done) {
+        wsActor = new WebSocket(`ws://localhost:${TEST_ACTOR_PORT}`);
 
-        wsAgent.on('open', () => {
+        wsActor.on('open', () => {
             console.log('Got connection');
             const authMsg = {
                 type: 'control',
@@ -82,12 +82,12 @@ describe('Agent Agent Behavior (Direct Messaging)', function() {
                 ttl: 1,
                 payload: {}
             };
-            wsAgent.send(JSON.stringify(authMsg));
+            wsActor.send(JSON.stringify(authMsg));
         });
 
-        wsAgent.on('message', (data) => {
+        wsActor.on('message', (data) => {
             const msg = JSON.parse(data.toString());
-            console.log('agent message', msg);
+            console.log('actor message', msg);
             if (msg.type === 'control' && msg.msg_type === 'helo') {
                 const authMsg = {
                     type: 'control',
@@ -100,7 +100,7 @@ describe('Agent Agent Behavior (Direct Messaging)', function() {
                         token: loginToken
                     }
                 };
-                wsAgent.send(JSON.stringify(authMsg));
+                wsActor.send(JSON.stringify(authMsg));
             } else if (msg.type === 'control' && msg.msg_type === 'auth.ok') {
                 assert.ok(msg.payload.node_id);
                 assert.ok(msg.payload.conn_id);
@@ -112,7 +112,7 @@ describe('Agent Agent Behavior (Direct Messaging)', function() {
             }
         });
 
-        wsAgent.on('error', (err) => {
+        wsActor.on('error', (err) => {
             done(err);
         });
     });
@@ -130,9 +130,9 @@ describe('Agent Agent Behavior (Direct Messaging)', function() {
             to: { node_id: nodeId, conn_id: connId }
         };
 
-        wsAgent.send(JSON.stringify(directMsg));
+        wsActor.send(JSON.stringify(directMsg));
 
-        wsAgent.once('message', (data) => {
+        wsActor.once('message', (data) => {
             const msg = JSON.parse(data.toString());
 
             assert.strictEqual(msg.type, 'direct');

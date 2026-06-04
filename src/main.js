@@ -5,7 +5,7 @@
  * Entry point and lifecycle manager for a PAN Node instance.
  *
  * This module loads the configuration, initializes all subsystems (peer server,
- * agent server, routers, registries, auth managers, etc.), and provides start
+ * actor server, routers, registries, auth managers, etc.), and provides start
  * and stop functions for the node.
  *
  * If run directly from the command line, it starts the node using the config file.
@@ -22,13 +22,13 @@ import nodeMessages from './utils/nodeMessages.js';
 import nodeServer from './node/nodeServer.js';
 import nodeRouter from './node/nodeRouter.js';
 import switchPlane from './node/network/switchPlane.js';
-import agentRouter from './agent/agentRouter.js';
-import agentServer from './agent/agentServer.js';
-import groupManager from './agent/groupManager.js';
+import actorRouter from './actor/actorRouter.js';
+import actorServer from './actor/actorServer.js';
+import groupManager from './actor/groupManager.js';
 import peerRegistry from './node/peerRegistry.js';
-import agentRegistry from './agent/agentRegistry.js';
-import specialAgentRegistry from './node/specialAgentRegistry.js';
-import agentAuthManager from './local/agentAuthManager.js';
+import actorRegistry from './actor/actorRegistry.js';
+import specialActorRegistry from './node/specialActorRegistry.js';
+import actorAuthManager from './local/actorAuthManager.js';
 
 let nodeStarted = false;
 
@@ -81,11 +81,11 @@ async function startNode(providedConfig = null) {
   log.info('🔧 Initializing peer registry...');
   panCore.setSubsystem('peerRegistry', await peerRegistry.initialize(config.peer_registry || {}));
 
-  log.info('🔧 Initializing special agent registry...');
-  panCore.setSubsystem('specialAgentRegistry', await specialAgentRegistry.initialize(config.special_agent_registry || {}));
+  log.info('🔧 Initializing special actor registry...');
+  panCore.setSubsystem('specialActorRegistry', await specialActorRegistry.initialize(config.special_actor_registry || {}));
 
-  log.info('🔧 Initializing agent registry...');
-  panCore.setSubsystem('agentRegistry', await agentRegistry.initialize(config.agent_registry));
+  log.info('🔧 Initializing actor registry...');
+  panCore.setSubsystem('actorRegistry', await actorRegistry.initialize(config.actor_registry));
 
   log.info('⤱  Initializing peer router...');
   panCore.setSubsystem('nodeRouter', await nodeRouter.initialize(config.peer_router));
@@ -97,18 +97,18 @@ async function startNode(providedConfig = null) {
   log.info('🔁 Initializing switch plane...');
   panCore.setSubsystem('switchPlane', await switchPlane.initialize(config.switch_plane || {}));
 
-  log.info('🔒  Initializing agent auth manager...');
-  panCore.setSubsystem('agentAuthManager', await agentAuthManager.initialize(config.agent_auth_manager || {}));
+  log.info('🔒  Initializing actor auth manager...');
+  panCore.setSubsystem('actorAuthManager', await actorAuthManager.initialize(config.actor_auth_manager || {}));
 
-  log.info('⚙  Initializing agent router...');
-  panCore.setSubsystem('agentRouter', await agentRouter.initialize(config.agent_router || {}));
+  log.info('⚙  Initializing actor router...');
+  panCore.setSubsystem('actorRouter', await actorRouter.initialize(config.actor_router || {}));
 
   log.info('🔧 Initializing group manager...');
   panCore.setSubsystem('groupManager', await groupManager.initialize(config.group_manager));
 
-  log.info('🌐 Initializing agent server...');
-  panCore.setSubsystem('agentServer', await agentServer.initialize(config.agent_server));
-  log.info('✅ Agent server ready');
+  log.info('🌐 Initializing actor server...');
+  panCore.setSubsystem('actorServer', await actorServer.initialize(config.actor_server));
+  log.info('✅ Actor server ready');
 
   nodeStarted = true;
 
@@ -136,12 +136,12 @@ async function stopNode() {
   const subsystems = [
     'nodeServer',
     'switchPlane',
-    'agentServer',
+    'actorServer',
     'nodeRouter',
-    'agentRouter',
+    'actorRouter',
     'groupManager',
-    'agentRegistry',
-    'agentAuthManager',
+    'actorRegistry',
+    'actorAuthManager',
   ];
 
   // Call shutdown on each subsystem that provides it

@@ -2,20 +2,25 @@ import assert from 'assert';
 import WebSocket from 'ws';
 import fs from 'fs';
 import path from 'path';
-import uuid from 'uuid';
+import { v4 as uuidv4 } from 'uuid';
 import jwt from 'jsonwebtoken';
 
-import { startNode, stopNode } from '../main.js.js';
+import { startNode, stopNode } from '../main.js';
 import {
     createVouchsafeIdentity,
     createAttestation,
-} from 'vouchsafe.js';
+} from 'vouchsafe';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const NULL_ID = '00000000-0000-0000-0000-000000000000';
-const TEST_AGENT_PORT = 5295;
+const TEST_ACTOR_PORT = 5295;
 const TEST_NODE_PORT = 5874;
 
-describe('Vouchsafe Agent Authentication', function () {
+
+describe('Vouchsafe Actor Authentication', function () {
     let alice, bob;
     let trustedFilePath = path.join(__dirname, 'trusted_issuers.json');
     let trustedPeerFilePath = path.join(__dirname, 'trusted_peer_issuers.json');
@@ -28,7 +33,7 @@ describe('Vouchsafe Agent Authentication', function () {
         // Write trusted_issuers.json (only Alice is trusted)
         const trustConfig = {
             trusted_issuers: {
-                [alice.urn]: ["agent-connect"]
+                [alice.urn]: ["actor-connect"]
             }
         };
         const peerTrustConfig = {
@@ -43,8 +48,8 @@ describe('Vouchsafe Agent Authentication', function () {
                 port: TEST_NODE_PORT,
                 trusted_peers_config_file: trustedPeerFilePath
             },
-            agent_server: {
-                port: TEST_AGENT_PORT,
+            actor_server: {
+                port: TEST_ACTOR_PORT,
                 enable_compression: true, // Enable WebSocket compression
                 connect_timeout: 3,
                 identity: {
@@ -55,17 +60,17 @@ describe('Vouchsafe Agent Authentication', function () {
                 }
 
             },
-            agent_registry: {},
-            agent_router: {},
+            actor_registry: {},
+            actor_router: {},
             group_manager: {},
-            agent_auth_manager: {
+            actor_auth_manager: {
                 order: ['local'],
                 max_tries: 1,
                 timeout_ms: 3000,
                 methods: {
                     local: {
                         type: "local",
-                        trusted_agents_config_file: trustedFilePath
+                        trusted_actors_config_file: trustedFilePath
                     }
                 }
             },
@@ -84,14 +89,14 @@ describe('Vouchsafe Agent Authentication', function () {
     });
 
     it('should reject connection with no token', function (done) {
-        let ws = new WebSocket(`ws://localhost:${TEST_AGENT_PORT}`);
+        let ws = new WebSocket(`ws://localhost:${TEST_ACTOR_PORT}`);
         let sentAuth = false;
 
         ws.on('open', () => {
             ws.send(JSON.stringify({
                 type: 'control',
                 msg_type: 'helo',
-                msg_id: uuid.v4(),
+                msg_id: uuidv4(),
                 from: { node_id: NULL_ID, conn_id: NULL_ID },
                 ttl: 1,
                 payload: {}
@@ -105,7 +110,7 @@ describe('Vouchsafe Agent Authentication', function () {
                 ws.send(JSON.stringify({
                     type: 'control',
                     msg_type: 'auth',
-                    msg_id: uuid.v4(),
+                    msg_id: uuidv4(),
                     from: { node_id: NULL_ID, conn_id: NULL_ID },
                     ttl: 1,
                     payload: {
@@ -128,7 +133,7 @@ describe('Vouchsafe Agent Authentication', function () {
     });
 
     it('should reject connection with non-vouchsafe JWT', function (done) {
-        let ws = new WebSocket(`ws://localhost:${TEST_AGENT_PORT}`);
+        let ws = new WebSocket(`ws://localhost:${TEST_ACTOR_PORT}`);
         const fakeJwt = jwt.sign({ sub: 'unauthorized' }, 'not-vouchsafe');
         let sentAuth = false;
 
@@ -136,7 +141,7 @@ describe('Vouchsafe Agent Authentication', function () {
             ws.send(JSON.stringify({
                 type: 'control',
                 msg_type: 'helo',
-                msg_id: uuid.v4(),
+                msg_id: uuidv4(),
                 from: { node_id: NULL_ID, conn_id: NULL_ID },
                 ttl: 1,
                 payload: {}
@@ -150,7 +155,7 @@ describe('Vouchsafe Agent Authentication', function () {
                 ws.send(JSON.stringify({
                     type: 'control',
                     msg_type: 'auth',
-                    msg_id: uuid.v4(),
+                    msg_id: uuidv4(),
                     from: { node_id: NULL_ID, conn_id: NULL_ID },
                     ttl: 1,
                     payload: {
@@ -174,19 +179,19 @@ describe('Vouchsafe Agent Authentication', function () {
 
     it('should reject vouchsafe token from untrusted issuer (bob)', async function () {
         const token = await createAttestation(bob.urn, bob.keypair, {
-            purpose: 'agent-connect',
+            purpose: 'actor-connect',
             identifier: 'bob'
         });
 
         await new Promise((resolve, reject) => {
-            ws = new WebSocket(`ws://localhost:${TEST_AGENT_PORT}`);
+            ws = new WebSocket(`ws://localhost:${TEST_ACTOR_PORT}`);
             let sentAuth = false;
 
             ws.on('open', () => {
                 ws.send(JSON.stringify({
                     type: 'control',
                     msg_type: 'helo',
-                    msg_id: uuid.v4(),
+                    msg_id: uuidv4(),
                     from: { node_id: NULL_ID, conn_id: NULL_ID },
                     ttl: 1,
                     payload: {}
@@ -200,7 +205,7 @@ describe('Vouchsafe Agent Authentication', function () {
                     ws.send(JSON.stringify({
                         type: 'control',
                         msg_type: 'auth',
-                        msg_id: uuid.v4(),
+                        msg_id: uuidv4(),
                         from: { node_id: NULL_ID, conn_id: NULL_ID },
                         ttl: 1,
                         payload: {
@@ -225,19 +230,19 @@ describe('Vouchsafe Agent Authentication', function () {
 
     it('should accept vouchsafe token from trusted issuer (alice)', async function () {
         const token = await createAttestation(alice.urn, alice.keypair, {
-            purpose: 'agent-connect',
+            purpose: 'actor-connect',
             identifier: 'alice'
         });
 
         await new Promise((resolve, reject) => {
-            ws = new WebSocket(`ws://localhost:${TEST_AGENT_PORT}`);
+            ws = new WebSocket(`ws://localhost:${TEST_ACTOR_PORT}`);
             let sentAuth = false;
 
             ws.on('open', () => {
                 ws.send(JSON.stringify({
                     type: 'control',
                     msg_type: 'helo',
-                    msg_id: uuid.v4(),
+                    msg_id: uuidv4(),
                     from: { node_id: NULL_ID, conn_id: NULL_ID },
                     ttl: 1,
                     payload: {}
@@ -251,7 +256,7 @@ describe('Vouchsafe Agent Authentication', function () {
                     ws.send(JSON.stringify({
                         type: 'control',
                         msg_type: 'auth',
-                        msg_id: uuid.v4(),
+                        msg_id: uuidv4(),
                         from: { node_id: NULL_ID, conn_id: NULL_ID },
                         ttl: 1,
                         payload: {
