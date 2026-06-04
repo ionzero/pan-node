@@ -1,7 +1,7 @@
 /**
  * panConnection.js
  *
- * Defines the structure and behavior of a PAN agent or node connection.
+ * Defines the structure and behavior of a PAN actor or node connection.
  *
  * Each connection wraps a WebSocket and includes helper methods to:
  * - Send control and error messages
@@ -17,8 +17,8 @@ import {
     MAX_JSON_ENVELOPE_SIZE, 
     ROUTING_ENVELOPE_SIZE, 
     NULL_ID,
-    validateMessageFromAgent, 
-    validateMessageToAgent,
+    validateMessageFromActor, 
+    validateMessageToActor,
     encodePacket, 
     decodePacket,
 } from '@ionzero/pan-util';
@@ -79,11 +79,11 @@ export function rawSendMessage(ws, type, data) {
 
 /**
  * Creates a new PAN connection object that wraps a WebSocket and provides
- * common messaging methods for agents or nodes.
+ * common messaging methods for actors or nodes.
  *
  * @param {WebSocket} ws - Underlying socket
- * @param {string} type - Either 'agent' or 'node'
- * @param {string} name - Agent or node name (used for logging/identity)
+ * @param {string} type - Either 'actor' or 'node'
+ * @param {string} name - Actor or node name (used for logging/identity)
  * @returns {object} PAN connection instance
  */
 export function createPanConnection(ws, type, name, options = {}) {
@@ -91,7 +91,7 @@ export function createPanConnection(ws, type, name, options = {}) {
 
     const conn = {
         id,
-        type, // 'agent' or 'node'
+        type, // 'actor' or 'node'
         name,
         ws,
         groups: new Set(),

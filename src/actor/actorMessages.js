@@ -1,8 +1,8 @@
-// agentMessages
+// actorMessages
 
 import { v4 as uuidv4 } from 'uuid';
 //
-// Routines to create messages for delivery to agents.
+// Routines to create messages for delivery to actors.
 export function createControlMessage(msg_type, payload, msg_id) {
     
     let new_msg = {

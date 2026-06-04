@@ -1,25 +1,25 @@
 /**
- * agentRouter.js
+ * actorRouter.js
  *
- * Routes incoming agent messages based on type: control, broadcast, or direct.
+ * Routes incoming actor messages based on type: control, broadcast, or direct.
  *
- * - Control messages are handled by `agentControl`.
- * - Broadcast messages are sent to other local agents and relayed to peers.
+ * - Control messages are handled by `actorControl`.
+ * - Broadcast messages are sent to other local actors and relayed to peers.
  * - Direct messages are sent to a specific connection, locally or to another node.
  *
- * This module acts as the core message router for special agents.
+ * This module acts as the core message router for special actors.
  */
 
 import panCore from '../panCore.js';
 import { log } from '../utils/log.js';
 import nodeMessages from '../utils/nodeMessages.js';
-import agentControl from './agentControl.js';
-import { createControlMessage, createErrorMessage } from './agentMessages.js';
+import actorControl from './actorControl.js';
+import { createControlMessage, createErrorMessage } from './actorMessages.js';
 
 console.log('NODEMESSAGES:', nodeMessages);
 
 /**
- * Initializes the agent router and returns the message handling interface.
+ * Initializes the actor router and returns the message handling interface.
  *
  * @param {object} config - (Unused) Future config support placeholder.
  * @returns {object} router API
@@ -27,7 +27,7 @@ console.log('NODEMESSAGES:', nodeMessages);
 export async function initialize(config = {}) {
     const router = {
         /**
-         * Main entry point for handling a message from an agent.
+         * Main entry point for handling a message from an actor.
          *
          * Routes based on message `type`: control, broadcast, direct.
          *
@@ -44,7 +44,7 @@ export async function initialize(config = {}) {
                     // control messages are the only ones we decode the payload for.
                     let payload = JSON.parse(new TextDecoder().decode(msg.payload));
                     msg.payload = payload;
-                    return agentControl.processControl(conn, msg);
+                    return actorControl.processControl(conn, msg);
 
                 case 'broadcast':
                     return router.deliverBroadcast(conn, msg);
@@ -58,7 +58,7 @@ export async function initialize(config = {}) {
         },
 
         /**
-         * Broadcasts a message to all other agents in the specified group,
+         * Broadcasts a message to all other actors in the specified group,
          * and emits the message on the bus for cross-node relay.
          *
          * @param {object} fromConn - Connection that sent the broadcast.
@@ -72,7 +72,7 @@ export async function initialize(config = {}) {
 
             const nodeId = panCore.getNodeId();
             const groupManager = panCore.use('groupManager');
-            const agentRegistry = panCore.use('agentRegistry');
+            const actorRegistry = panCore.use('actorRegistry');
 
             const recipients = groupManager.getGroupRecipients(msg.to.group_id, msg.to.message_type);
 
@@ -83,7 +83,7 @@ export async function initialize(config = {}) {
                     if (connId === fromConn.id) {
                         continue;
                     }
-                    const target = agentRegistry.getAgent(connId);
+                    const target = actorRegistry.getActor(connId);
 
                     if (target) {
                         target.send(msg);
@@ -92,7 +92,7 @@ export async function initialize(config = {}) {
             }
 
             // Relay to other nodes via async message bus
-            nodeMessages.emit('outbound:agent_broadcast', {
+            nodeMessages.emit('outbound:actor_broadcast', {
                 from: {
                     node_id: nodeId,
                     conn_id: fromConn.id
@@ -102,7 +102,7 @@ export async function initialize(config = {}) {
         },
 
         /**
-         * Sends a direct message to a specific agent, either locally or relayed.
+         * Sends a direct message to a specific actor, either locally or relayed.
          *
          * @param {object} fromConn - Sender connection.
          * @param {object} msg - Direct message object (must include `to` field).
@@ -110,7 +110,7 @@ export async function initialize(config = {}) {
         deliverDirect(fromConn, msg) {
             const to = msg.to;
             const nodeId = panCore.getNodeId();
-            const agentRegistry = panCore.use('agentRegistry');
+            const actorRegistry = panCore.use('actorRegistry');
 
             if (!to || typeof to !== 'object' || !to.node_id || !to.conn_id) {
                 return fromConn.send(createErrorMessage('invalid "to" field in direct message', { in_reply_to: msg.msg_id }));
@@ -118,9 +118,9 @@ export async function initialize(config = {}) {
 
             if (to.node_id === nodeId) {
                 // Local delivery
-                const targetAgent = agentRegistry.getAgent(to.conn_id);
+                const targetActor = actorRegistry.getActor(to.conn_id);
 
-                targetAgent.send({
+                targetActor.send({
                     type: 'direct',
                     msg_type: msg.msg_type,
                     from: {
@@ -131,7 +131,7 @@ export async function initialize(config = {}) {
                 });
             } else {
                 // Relay to other node via async bus
-                nodeMessages.emit('outbound:agent_direct', {
+                nodeMessages.emit('outbound:actor_direct', {
                     from: fromConn,
                     message: msg
                 });
@@ -142,7 +142,7 @@ export async function initialize(config = {}) {
          * Placeholder shutdown function. Currently just logs.
          */
         shutdown: async () => {
-            log.info('[agentRouter] Shutdown complete');
+            log.info('[actorRouter] Shutdown complete');
         }
     };
 

@@ -1,7 +1,7 @@
 /**
- * agentConnection.js
+ * actorConnection.js
  *
- * Defines the structure and behavior of a PAN agent
+ * Defines the structure and behavior of a PAN actor
  *
  * Each connection wraps a WebSocket and includes helper methods to:
  * - Send control and error messages
@@ -16,13 +16,13 @@ import {
     MAX_JSON_ENVELOPE_SIZE, 
     ROUTING_ENVELOPE_SIZE, 
     NULL_ID,
-    validateMessageFromAgent, 
-    validateMessageToAgent,
+    validateMessageFromActor, 
+    validateMessageToActor,
     encodePacket, 
     decodePacket,
 } from '@ionzero/pan-util';
 
-// AgentConnection stores state for a connected agent.
+// ActorConnection stores state for a connected actor.
 // I was trying to avoid a lot of objecty stuff, but we really do
 // need to pass things around a bit... and this gives us a good
 // entrypoint to behavior without scattering imports all over... so
@@ -30,13 +30,13 @@ import {
 // JAYK: TODO: Figure out what calls need to be on here. Just send? 
 //             Some other relay routines? 
 //
-export default class AgentConnection { 
+export default class ActorConnection { 
     constructor(options = {}) {
         const conn_id = uuidv4();
 
         this.id = conn_id;
         this.node_id = options.node_id;
-        this.name= options.name || "agent " + conn_id;
+        this.name= options.name || "actor " + conn_id;
         this.ws = options.ws;
         this.groups= new Map();
         this.identifier = options.identifier || uuidv4();

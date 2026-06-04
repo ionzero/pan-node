@@ -1,11 +1,11 @@
 /**
  * groupManager.js
  *
- * Manages group membership and message subscriptions for agent connections.
+ * Manages group membership and message subscriptions for actor connections.
  *
- * Each agent can join one or more groups and subscribe to specific message types within those groups.
+ * Each actor can join one or more groups and subscribe to specific message types within those groups.
  * Groups are keyed by groupId, and each group maps message types to sets of connection IDs.
- * Also tracks reverse mapping from agent connection IDs to their subscriptions for efficient cleanup.
+ * Also tracks reverse mapping from actor connection IDs to their subscriptions for efficient cleanup.
  */
 
 const MAX_MSG_TYPES = 100;
@@ -19,19 +19,19 @@ const MAX_MSG_TYPES = 100;
 export async function initialize(config = {}) {
     const groups = new Map(); // groupId → msgType → Set(connIds)
 
-    const agentSubscriptions = new Map(); // connId → groupId → Set(msgTypes)
+    const actorSubscriptions = new Map(); // connId → groupId → Set(msgTypes)
 
     /**
      * Registers a connection as a subscriber to specific msgTypes within a group.
      *
-     * @param {string} connId - Connection ID of the agent.
+     * @param {string} connId - Connection ID of the actor.
      * @param {string} groupId - Group to join.
      * @param {string[]} msgTypes - Message types to subscribe to.
      */
     const joinGroup = (connId, groupId, msgTypes) => {
 
-        // JAYK TODO: join group should modify the msg types for the agent to match what was given.
-        // in other words, join reflects EXACTLY the types the agent is interested in, so 
+        // JAYK TODO: join group should modify the msg types for the actor to match what was given.
+        // in other words, join reflects EXACTLY the types the actor is interested in, so 
         // existing message_types that aren't in this join request should be removed.
 
         if (!Array.isArray(msgTypes) || msgTypes.length === 0) {
@@ -42,19 +42,19 @@ export async function initialize(config = {}) {
             groups.set(groupId, new Map());
         }
 
-        if (!agentSubscriptions.has(connId)) {
-            agentSubscriptions.set(connId, new Map());
+        if (!actorSubscriptions.has(connId)) {
+            actorSubscriptions.set(connId, new Map());
         }
 
         const groupMap = groups.get(groupId);
 
-        const agentGroupSubs = agentSubscriptions.get(connId);
+        const actorGroupSubs = actorSubscriptions.get(connId);
 
-        if (!agentGroupSubs.has(groupId)) {
-            agentGroupSubs.set(groupId, new Set());
+        if (!actorGroupSubs.has(groupId)) {
+            actorGroupSubs.set(groupId, new Set());
         }
 
-        const existingTypes = agentGroupSubs.get(groupId);
+        const existingTypes = actorGroupSubs.get(groupId);
 
         msgTypes.forEach((msgType) => {
             if (!groupMap.has(msgType)) {
@@ -67,7 +67,7 @@ export async function initialize(config = {}) {
         });
 
         if (existingTypes.size > MAX_MSG_TYPES) {
-            throw new Error('Exceeded max ' + MAX_MSG_TYPES + ' msg_types for this agent in this group');
+            throw new Error('Exceeded max ' + MAX_MSG_TYPES + ' msg_types for this actor in this group');
         }
     };
 
@@ -78,15 +78,15 @@ export async function initialize(config = {}) {
      * @param {string} groupId
      */
     const leaveGroup = (connId, groupId) => {
-        const agentGroupSubs = agentSubscriptions.get(connId);
+        const actorGroupSubs = actorSubscriptions.get(connId);
 
         const groupMap = groups.get(groupId);
 
-        if (!agentGroupSubs || !groupMap) {
+        if (!actorGroupSubs || !groupMap) {
             return;
         }
 
-        const msgTypes = agentGroupSubs.get(groupId);
+        const msgTypes = actorGroupSubs.get(groupId);
 
         if (msgTypes) {
             for (const msgType of msgTypes) {
@@ -101,15 +101,15 @@ export async function initialize(config = {}) {
                 }
             }
 
-            agentGroupSubs.delete(groupId);
+            actorGroupSubs.delete(groupId);
         }
 
         if (groupMap.size === 0) {
             groups.delete(groupId);
         }
 
-        if (agentGroupSubs.size === 0) {
-            agentSubscriptions.delete(connId);
+        if (actorGroupSubs.size === 0) {
+            actorSubscriptions.delete(connId);
         }
     };
 
@@ -132,8 +132,8 @@ export async function initialize(config = {}) {
      * @param {string} connId
      * @returns {string[]} groupIds
      */
-    const getAgentGroups = (connId) => {
-        const subs = agentSubscriptions.get(connId);
+    const getActorGroups = (connId) => {
+        const subs = actorSubscriptions.get(connId);
 
         return subs ? Array.from(subs.keys()) : [];
     };
@@ -143,8 +143,8 @@ export async function initialize(config = {}) {
      *
      * @param {string} connId
      */
-    const removeAgentFromAllGroups = (connId) => {
-        const groupIds = getAgentGroups(connId);
+    const removeActorFromAllGroups = (connId) => {
+        const groupIds = getActorGroups(connId);
 
         for (const groupId of groupIds) {
             leaveGroup(connId, groupId);
@@ -155,11 +155,11 @@ export async function initialize(config = {}) {
         joinGroup,
         leaveGroup,
         getGroupRecipients,
-        getAgentGroups,
-        removeAgentFromAllGroups,
+        getActorGroups,
+        removeActorFromAllGroups,
         shutdown: async () => {
             groups.clear();
-            agentSubscriptions.clear();
+            actorSubscriptions.clear();
         }
     };
 }

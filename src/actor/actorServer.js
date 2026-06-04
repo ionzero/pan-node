@@ -1,10 +1,10 @@
 /**
- * agentServer.js
+ * actorServer.js
  *
- * This module starts a WebSocket server to handle incoming agent connections.
- * It validates and authenticates agents, protects against spam,
+ * This module starts a WebSocket server to handle incoming actor connections.
+ * It validates and authenticates actors, protects against spam,
  * supports reconnection (with a grace period), and routes messages
- * to the appropriate agentRouter or node handler.
+ * to the appropriate actorRouter or node handler.
  */
 
 import { createServer } from 'http';
@@ -13,9 +13,9 @@ import fs from 'fs';
 import JSON5 from 'json5';
 import { v4 as uuidv4 } from 'uuid';
 import { log, log_scrub } from '../utils/log.js';
-import { cleanupAgent } from './agentControl.js';
-import { createControlMessage, createErrorMessage } from './agentMessages.js';
-import AgentConnection  from './AgentConnection.js';
+import { cleanupActor } from './actorControl.js';
+import { createControlMessage, createErrorMessage } from './actorMessages.js';
+import ActorConnection  from './ActorConnection.js';
 import panCore from '../panCore.js';
 import { createAttestation, validateVouchToken } from 'vouchsafe';
 import spamProtector from '../utils/spamProtector.js';
@@ -26,25 +26,25 @@ import {
     PAN_ENCODING_JSON,
     PAN_ENCODING_BINARY,
     NULL_ID,
-    validateMessageFromAgent, 
-    validateMessageToAgent,
+    validateMessageFromActor, 
+    validateMessageToActor,
     encodePacket, 
     decodePacket,
 } from '@ionzero/pan-util';
 
-const DEFAULT_AGENT_PORT = 5295;
+const DEFAULT_ACTOR_PORT = 5295;
 
 // 60KB payload limit + JSON header
 const MAX_MESSAGE_BYTES = MAX_JSON_ENVELOPE_SIZE + MAX_PAYLOAD_SIZE; 
 const DEFAULT_CONNECT_TIMEOUT = 3;
 const DEFAULT_AUTH_TIMEOUT = 10;
 
-const AgentServer = {
-    AGENT_SERVER_IDENTITY: {},
+const ActorServer = {
+    ACTOR_SERVER_IDENTITY: {},
     ACTIVE_SOCKETS: {},
     PENDING_SOCKETS: {},
     config: {
-        port: DEFAULT_AGENT_PORT, // Default agent connection port
+        port: DEFAULT_ACTOR_PORT, // Default actor connection port
         maintenance_interval: 5,
         connect_timeout: DEFAULT_CONNECT_TIMEOUT,
         auth_timeout: DEFAULT_AUTH_TIMEOUT,
@@ -59,19 +59,19 @@ const AgentServer = {
 let get_server_identity;
 
 let set_server_identity = function (identity) {
-    AgentServer.AGENT_SERVER_IDENTITY = identity;
+    ActorServer.ACTOR_SERVER_IDENTITY = identity;
     
     get_server_identity = () => {
-        return AgentServer.AGENT_SERVER_IDENTITY;
+        return ActorServer.ACTOR_SERVER_IDENTITY;
     };
     set_server_identity = () => {
-      log.error("[agent_server] attempting to redefine server_identity, somebody is doing something they shouldn't.");
-      throw new Error('Resetting agent_server identity blocked');
+      log.error("[actor_server] attempting to redefine server_identity, somebody is doing something they shouldn't.");
+      throw new Error('Resetting actor_server identity blocked');
     }
 }
 
 /**
- * Handles an individual WebSocket connection from an agent.
+ * Handles an individual WebSocket connection from an actor.
  * Applies spam protection, authentication, reconnection, and message routing.
  */
 function handleWebSocket(ws, req, config) {
@@ -87,7 +87,7 @@ function handleWebSocket(ws, req, config) {
     ws.socket_id = uuidv4();
 
     // add this socket to our active socket list
-    AgentServer.PENDING_SOCKETS[ws.socket_id] = ws;
+    ActorServer.PENDING_SOCKETS[ws.socket_id] = ws;
 
     ws.lastErrorTimestamp = now;
     ws.connectTimestamp = now;
@@ -96,7 +96,7 @@ function handleWebSocket(ws, req, config) {
     ws.conn_id = 'unknown';
     ws.node_id = nodeId;
 
-    ws.encoding = PAN_ENCODING_JSON; // we expect JSON encoding on the agent side.
+    ws.encoding = PAN_ENCODING_JSON; // we expect JSON encoding on the actor side.
 
     /**
      * Handles all incoming messages from the socket.
@@ -110,13 +110,13 @@ function handleWebSocket(ws, req, config) {
         if (spamResult.violation) {
             ws.spamViolations = (ws.spamViolations || 0) + 1;
 
-            sendToAgent(ws, createErrorMessage('speed_limit_exceeded', {
+            sendToActor(ws, createErrorMessage('speed_limit_exceeded', {
                 limit: spamResult.limit,
                 window: spamResult.window
             }));
 
             if (ws.spamViolations >= spamResult.disconnect_threshold) {
-                log.warn(`[agent] Disconnecting agent for repeated spam: ${ws.conn?.id || 'unauthenticated'}`);
+                log.warn(`[actor] Disconnecting actor for repeated spam: ${ws.conn?.id || 'unauthenticated'}`);
                 return ws.close();
             }
 
@@ -125,8 +125,8 @@ function handleWebSocket(ws, req, config) {
 
         // --- Message size check ---
         if (msgBuffer.length > MAX_MESSAGE_BYTES) {
-            log.warn(`[agent] Message too large: ${msgBuffer.length} bytes. Limit is ${MAX_MESSAGE_BYTES}.`);
-            return sendToAgent(ws, createErrorMessage('bad_packet', {
+            log.warn(`[actor] Message too large: ${msgBuffer.length} bytes. Limit is ${MAX_MESSAGE_BYTES}.`);
+            return sendToActor(ws, createErrorMessage('bad_packet', {
                 msg_type: 'bad_packet',
                 error: `message too large: max allowed is ${MAX_MESSAGE_BYTES} bytes`
             }));
@@ -139,19 +139,19 @@ function handleWebSocket(ws, req, config) {
                 msg = decodePacket(msgBuffer);
                 //log.warn('inbound-msg: ', msg);
             } catch (e) {
-                log.warn(`Agent ${ws.conn_id} sent a bad packet: `, msgBuffer);
+                log.warn(`Actor ${ws.conn_id} sent a bad packet: `, msgBuffer);
                 log.warn(e);
                 ws.msg_errors++;
                 ws.lastErrorTimestamp = now;
 
-                sendToAgent(ws, createErrorMessage('invalid_message', {
+                sendToActor(ws, createErrorMessage('invalid_message', {
                     message: 'invalid message received'
                 }));
 
                 if (ws.msg_errors > MAX_ERRORS_BEFORE_DISCONNECT) {
-                    log.error(`Agent ${ws.conn_id} disconnected: too many errors`);
+                    log.error(`Actor ${ws.conn_id} disconnected: too many errors`);
 
-                    sendToAgent(ws, createErrorMessage('too_many_bad_messages', {
+                    sendToActor(ws, createErrorMessage('too_many_bad_messages', {
                         error: 'Too many bad messages received'
                     }));
 
@@ -164,7 +164,7 @@ function handleWebSocket(ws, req, config) {
             // --- Reset error count if window has passed ---
             if (ws.msg_errors > 0 && (now - ws.lastErrorTimestamp) > SPAM_ERROR_RESET_WINDOW) {
                 ws.msg_errors = 0;
-                log.verbose(`Agent ${ws.conn_id} error count reset`);
+                log.verbose(`Actor ${ws.conn_id} error count reset`);
             }
 
             // --- Handle authentication if not already authed ---
@@ -184,21 +184,21 @@ function handleWebSocket(ws, req, config) {
                 if (!ws.helo) {
                     // The first message we have to receive is a helo.
                     // We ignore the body of a helo and just respond with who we
-                    // are. This protects agents from attempting to connect to 
+                    // are. This protects actors from attempting to connect to 
                     // malicious or unknown servers.
                     if (msg.type === 'control' && msg.payload.msg_type === 'helo') {
-                        // send helo message with agent-server identity
+                        // send helo message with actor-server identity
                         //log.warn(`Got helo`);
                         let server_identity = get_server_identity();
                         let helo_token = await createAttestation(server_identity.identity.urn, server_identity.identity.keypair, {
                             ...server_identity.helo_claims,
-                            purpose: 'agent-helo',
+                            purpose: 'actor-helo',
                             server_name: server_identity.server_name,
                             welcome_message: server_identity.welcome_message,
                             i_am: server_identity.identity.urn,
                             exp: Math.floor(Date.now() / 1000) + 60,
                         });
-                        sendToAgent(ws, createControlMessage('helo', {
+                        sendToActor(ws, createControlMessage('helo', {
                             i_am: server_identity.identity.urn,
                             helo_token: helo_token
                         }));
@@ -207,7 +207,7 @@ function handleWebSocket(ws, req, config) {
                         return;
                     } else {
                         // no messages allowed until after helo is sent. Close connection.
-                        log.warn(`Agent message received prior to helo. ${log_scrub(msg.type)}.${log_scrub(msg.payload.msg_type)}`);
+                        log.warn(`Actor message received prior to helo. ${log_scrub(msg.type)}.${log_scrub(msg.payload.msg_type)}`);
                         return ws.close();
                     }
                 }
@@ -215,23 +215,23 @@ function handleWebSocket(ws, req, config) {
                 // if we are here, we're past helo, but we don't have a connection, so we can accept an auth call.
                 if (msg.type === 'control' && msg.payload.msg_type === 'auth') {
                     // decode the payload for this control message
-                    const agentRegistry = panCore.use('agentRegistry');
-                    const agentAuthManager = panCore.use('agentAuthManager');
+                    const actorRegistry = panCore.use('actorRegistry');
+                    const actorAuthManager = panCore.use('actorAuthManager');
                     //log.info('received auth request', msg.payload);
 
                     // if the node id in the message isn't ours and isn't NULL_ID
                     // then the connection request is invalid and we close the connection.
                     if (msg.from.node_id != nodeId && msg.from.node_id != NULL_ID) {
-                        sendToAgent(ws, createControlMessage('auth.failed', {
+                        sendToActor(ws, createControlMessage('auth.failed', {
                             message: "invalid node id provided"
                         }));
                         return ws.close();
                     }
 
-                    agentAuthManager.submitAuthRequest(msg.payload, (auth_result) => {
+                    actorAuthManager.submitAuthRequest(msg.payload, (auth_result) => {
                         //console.log("AUTH RESULT", auth_result);
                         if (!auth_result.success) {
-                            sendToAgent(ws, createControlMessage('auth.failed', {
+                            sendToActor(ws, createControlMessage('auth.failed', {
                                 message: auth_result.error || "authorization failed"
                             }));
 
@@ -239,7 +239,7 @@ function handleWebSocket(ws, req, config) {
                         }
 
                         let final_auth_key;
-                        let new_agent;
+                        let new_actor;
 
 
                         /* reconnect is entirely a node handled thing. 
@@ -252,49 +252,49 @@ function handleWebSocket(ws, req, config) {
 
                         if (msg.from.node_id == nodeId && msg.from.conn_id != NULL_ID) {
                             // this is a reconnect request.
-                            let possible_agent = agentRegistry.getAgent(msg.from.conn_id);
-                            console.log("RECONNECT: Possible agent: ", possible_agent);
-                            if (possible_agent && possible_agent.get_status() == 'disconnected' && auth_result.info.identifier == possible_agent.identifier) {
-                                new_agent = possible_agent;
-                                new_agent.ws = ws;
+                            let possible_actor = actorRegistry.getActor(msg.from.conn_id);
+                            console.log("RECONNECT: Possible actor: ", possible_actor);
+                            if (possible_actor && possible_actor.get_status() == 'disconnected' && auth_result.info.identifier == possible_actor.identifier) {
+                                new_actor = possible_actor;
+                                new_actor.ws = ws;
                                 // clean up the disconnect timeout.
-                                let timeout = AgentServer.cleanupTimeouts.get(new_agent.id);
+                                let timeout = ActorServer.cleanupTimeouts.get(new_actor.id);
                                 clearTimeout(timeout);
-                                AgentServer.cleanupTimeouts.delete(new_agent.id);
+                                ActorServer.cleanupTimeouts.delete(new_actor.id);
                             }
                         }
 
-                        if (!new_agent) {
-                            // if we don't have an agent already, we need to create one.
+                        if (!new_actor) {
+                            // if we don't have an actor already, we need to create one.
                             // --- New session flow ---
-                            const agentName = auth_result.info?.agent_name || msg.payload.agent_name.substring(0, 36) || 'unknown';
+                            const actorName = auth_result.info?.actor_name || msg.payload.actor_name.substring(0, 36) || 'unknown';
                             const identifier = auth_result.info.identifier;
-                            new_agent = new AgentConnection({
+                            new_actor = new ActorConnection({
                                 ws: ws,
-                                name: agentName,
+                                name: actorName,
                                 node_id: nodeId,
                                 identifier: identifier
                             });
-                            agentRegistry.registerAgent(new_agent);
+                            actorRegistry.registerActor(new_actor);
                         }
 
-                        new_agent.set_status('connected');
-                        ws.conn = new_agent;
-                        ws.conn_id = new_agent.id;
-                        ws.sendToAgent = function(data) {
-                            return sendToAgent(ws, data);
+                        new_actor.set_status('connected');
+                        ws.conn = new_actor;
+                        ws.conn_id = new_actor.id;
+                        ws.sendToActor = function(data) {
+                            return sendToActor(ws, data);
                         }
 
                         // remove this socket from the pending sockets because we have authenticated.
                         // move it to active sockets;
-                        delete AgentServer.PENDING_SOCKETS[ws.socket_id];
-                        AgentServer.ACTIVE_SOCKETS[ws.socket_id] = ws;
+                        delete ActorServer.PENDING_SOCKETS[ws.socket_id];
+                        ActorServer.ACTIVE_SOCKETS[ws.socket_id] = ws;
 
-                        log.info(`[agentServer] Agent connected: conn_id=${new_agent.id} auth_type=${msg.payload.auth_type || 'standard'}`);
+                        log.info(`[actorServer] Actor connected: conn_id=${new_actor.id} auth_type=${msg.payload.auth_type || 'standard'}`);
 
-                        return sendToAgent(ws, createControlMessage('auth.ok', {
+                        return sendToActor(ws, createControlMessage('auth.ok', {
                             node_id: nodeId,
-                            conn_id: new_agent.id,
+                            conn_id: new_actor.id,
                             auth_key: final_auth_key,
                             auth_type: msg.payload.auth_type || 'standard'
                         }));
@@ -304,25 +304,25 @@ function handleWebSocket(ws, req, config) {
                 }
 
                 // Reject if not authenticated
-                return sendToAgent(ws, createControlMessage('auth.failed', {
+                return sendToActor(ws, createControlMessage('auth.failed', {
                     message: 'Authorization required'
                 }));
             }
 
-            // --- At this point, the agent is authenticated ---
+            // --- At this point, the actor is authenticated ---
 //            const conn = ws.conn;
 
-            const agentRouter = panCore.use('agentRouter');
+            const actorRouter = panCore.use('actorRouter');
 
             // Verify sender identity
             if (msg.from.conn_id != ws.conn.id) {
-                log.error(`Agent ${ws.conn.id} tried to send with a different conn_id, closing connection`);
+                log.error(`Actor ${ws.conn.id} tried to send with a different conn_id, closing connection`);
                 ws.close();
                 return;
             }
 
             if (msg.from.node_id != nodeId) {
-                log.error(`Agent ${ws.conn.id} tried to send with a different node_id, closing connection`);
+                log.error(`Actor ${ws.conn.id} tried to send with a different node_id, closing connection`);
                 ws.close();
                 return;
             }
@@ -333,12 +333,12 @@ function handleWebSocket(ws, req, config) {
                 conn_id: ws.conn.id
             };
 
-            await agentRouter.handleMessage(ws.conn, msg);
+            await actorRouter.handleMessage(ws.conn, msg);
 
         } catch (err) {
             log.error(err);
 
-            sendToAgent(ws, createErrorMessage('message_failure', {
+            sendToActor(ws, createErrorMessage('message_failure', {
                 message: "Message could not be processed"
             }));
 
@@ -348,45 +348,45 @@ function handleWebSocket(ws, req, config) {
     });
 
     /**
-     * Handles socket close: gives agent a 2 minute window to reconnect.
+     * Handles socket close: gives actor a 2 minute window to reconnect.
      */
     ws.on('close', () => {
-        const agentRegistry = panCore.use('agentRegistry');
+        const actorRegistry = panCore.use('actorRegistry');
 
         if (ws.conn) { 
-            let agent = agentRegistry.getAgent(ws.conn?.id);
-            if (!agent) return;
+            let actor = actorRegistry.getActor(ws.conn?.id);
+            if (!actor) return;
 
-            delete agent.ws;
+            delete actor.ws;
 
-            agent.set_status('disconnected');
-            log.warn(`Agent ${ws.conn.id} disconnected without cleanup - starting resume timer`);
+            actor.set_status('disconnected');
+            log.warn(`Actor ${ws.conn.id} disconnected without cleanup - starting resume timer`);
 
             const countdown_timeout = setTimeout(() => {
-                AgentServer.cleanupTimeouts.delete(ws.conn.id);
-                cleanupAgent(ws.conn);
+                ActorServer.cleanupTimeouts.delete(ws.conn.id);
+                cleanupActor(ws.conn);
             }, 2 * 60 * 1000);
 
-            AgentServer.cleanupTimeouts.set(ws.conn.id, countdown_timeout);
+            ActorServer.cleanupTimeouts.set(ws.conn.id, countdown_timeout);
         }
-        delete AgentServer.PENDING_SOCKETS[ws.socket_id];
-        delete AgentServer.ACTIVE_SOCKETS[ws.socket_id];
+        delete ActorServer.PENDING_SOCKETS[ws.socket_id];
+        delete ActorServer.ACTIVE_SOCKETS[ws.socket_id];
     });
 }
 
-// performServerMaintenance runs once per second, to do agent server maintenance.
+// performServerMaintenance runs once per second, to do actor server maintenance.
 async function performServerMaintenance(config) {
 
     let now = Date.now();
     log.debug('Performing Server Maintenance at ' + Math.floor(now / 1000));
-    Object.keys(AgentServer.PENDING_SOCKETS).forEach((socket_id) => {
-        let ws = AgentServer.PENDING_SOCKETS[socket_id];
+    Object.keys(ActorServer.PENDING_SOCKETS).forEach((socket_id) => {
+        let ws = ActorServer.PENDING_SOCKETS[socket_id];
 
         if (!ws.helo) {
             if (now > ws.heloDeadline) {
                 log.error('Closing socket ' + socket_id + ': helo timeout.');
                 ws.close();
-                delete AgentServer.PENDING_SOCKETS[socket_id];
+                delete ActorServer.PENDING_SOCKETS[socket_id];
             }
             return;
         }
@@ -394,13 +394,13 @@ async function performServerMaintenance(config) {
         if (!ws.conn && ws.authDeadline && now > ws.authDeadline) {
             log.error('Closing socket ' + socket_id + ': auth timeout.');
             ws.close();
-            delete AgentServer.PENDING_SOCKETS[socket_id];
+            delete ActorServer.PENDING_SOCKETS[socket_id];
         }
     });
 }
 
-// sends a message from this node to the connected agent.
-export function sendToAgent(ws, data) {
+// sends a message from this node to the connected actor.
+export function sendToActor(ws, data) {
     let new_data = {
         ...data,
         version: ws.encoding,
@@ -413,7 +413,7 @@ export function sendToAgent(ws, data) {
         }
     };
 
-    // if no ttl is set, since we are sending to an agent we set it to 1.
+    // if no ttl is set, since we are sending to an actor we set it to 1.
     if (typeof new_data.ttl != 'number') {
         new_data.ttl = 1;
     }
@@ -439,7 +439,7 @@ export function sendToAgent(ws, data) {
 }
 
 /**
- * Starts the agent WebSocket + HTTP server.
+ * Starts the actor WebSocket + HTTP server.
  * Returns a control interface with shutdown and getStatus.
  */
 export async function initialize(config = {}) {
@@ -455,64 +455,64 @@ export async function initialize(config = {}) {
     // override default config with provided config options
     config_options.forEach((key) => {
         if (typeof config[key] != 'undefined') {
-            AgentServer.config[key] = config[key];
+            ActorServer.config[key] = config[key];
         }
     });
     //console.warn(JSON.stringify(config));
-    //log.info(`agent server config is: `+ JSON.stringify(config));
+    //log.info(`actor server config is: `+ JSON.stringify(config));
     try {
         const raw = fs.readFileSync(config.identity.identity_file, 'utf-8'); // Read file as UTF-8 text
-        let agentServerIdentity = JSON5.parse(raw); // Parse JSON5 into JS object
+        let actorServerIdentity = JSON5.parse(raw); // Parse JSON5 into JS object
         let identity = {
             ...config.identity,
             identity: {
-                ...agentServerIdentity
+                ...actorServerIdentity
             }
         };
         delete identity.identity_file;
         set_server_identity(identity);
-        agentServerIdentity = {};
+        actorServerIdentity = {};
     } catch (e) {
-        log.warn(`Agent server failed to load server identity: ${e}`);
+        log.warn(`Actor server failed to load server identity: ${e}`);
         throw new Error(e);
     }
 
-    AgentServer.httpServer = createServer();
+    ActorServer.httpServer = createServer();
     const wss = new WebSocketServer({
-        server: AgentServer.httpServer
+        server: ActorServer.httpServer
     });
-    AgentServer.wss = wss;
+    ActorServer.wss = wss;
     let maintenanceInterval;
 
     wss.on('connection', (ws, req) => {
         log.info('Incoming WebSocket connection');
-        handleWebSocket(ws, req, AgentServer.config);
+        handleWebSocket(ws, req, ActorServer.config);
     });
 
-    AgentServer.httpServer.listen(AgentServer.config.port, () => {
-        log.info(`[agent] PAN node listening for agents on ws://localhost:${AgentServer.config.port}`);
+    ActorServer.httpServer.listen(ActorServer.config.port, () => {
+        log.info(`[actor] PAN node listening for actors on ws://localhost:${ActorServer.config.port}`);
     });
 
-    AgentServer.maintenanceInterval = setInterval(() => {
-        performServerMaintenance(AgentServer.config);
-    }, AgentServer.config.maintenance_interval * 1000);
+    ActorServer.maintenanceInterval = setInterval(() => {
+        performServerMaintenance(ActorServer.config);
+    }, ActorServer.config.maintenance_interval * 1000);
 
 
-    AgentServer.shutdown = async () => {
-        log.info('[agent] Shutting down agent WebSocket server...');
-        clearInterval(AgentServer.maintenanceInterval);
+    ActorServer.shutdown = async () => {
+        log.info('[actor] Shutting down actor WebSocket server...');
+        clearInterval(ActorServer.maintenanceInterval);
         return new Promise((resolve, reject) => {
             wss.close((err) => {
                 if (err) {
-                    log.error('[agent] Error closing WebSocket server:', err);
+                    log.error('[actor] Error closing WebSocket server:', err);
                     reject(err);
                 } else {
-                    AgentServer.httpServer.close((err2) => {
+                    ActorServer.httpServer.close((err2) => {
                         if (err2) {
-                            log.error('[agent] Error closing HTTP server:', err2);
+                            log.error('[actor] Error closing HTTP server:', err2);
                             reject(err2);
                         } else {
-                            log.info('[agent] Agent server fully shut down');
+                            log.info('[actor] Actor server fully shut down');
                             resolve();
                         }
                     });
@@ -520,15 +520,15 @@ export async function initialize(config = {}) {
             });
         });
     };
-    AgentServer.getStatus = () => {
-        const agentRegistry = panCore.use('agentRegistry');
+    ActorServer.getStatus = () => {
+        const actorRegistry = panCore.use('actorRegistry');
         return {
-            port: AgentServer.config.port,
-            connectedAgents: agentRegistry.getAgentCount(),
+            port: ActorServer.config.port,
+            connectedActors: actorRegistry.getActorCount(),
         };
     };
 
-    return AgentServer;
+    return ActorServer;
 }
 
 export default {

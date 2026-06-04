@@ -1,8 +1,8 @@
-// node/agentControl.js
+// node/actorControl.js
 import panCore from '../panCore.js';
 import { validate as isUuid } from 'uuid';
 import nodeMessages from '../utils/nodeMessages.js';
-import { createControlMessage, createErrorMessage } from './agentMessages.js';
+import { createControlMessage, createErrorMessage } from './actorMessages.js';
 import { log } from '../utils/log.js';
 
 // --- Message Handlers ---
@@ -15,7 +15,7 @@ function handleJoinGroup(conn, msg) {
     } = msg.payload;
 
     if (!isUuid(group)) {
-        conn.ws.sendToAgent(createControlMessage('join_group_reply', {
+        conn.ws.sendToActor(createControlMessage('join_group_reply', {
             status: 'failed',
             error: 'invalid_group_id',
             message: 'Invalid group ID provided',
@@ -26,13 +26,13 @@ function handleJoinGroup(conn, msg) {
 
     groupManager.joinGroup(connId, group, message_types);
 
-    conn.ws.sendToAgent(createControlMessage('join_group_reply', {
+    conn.ws.sendToActor(createControlMessage('join_group_reply', {
         status: 'ok',
         group,
         in_reply_to: msg.msg_id
     }));
 
-    log.info(`Agent ${connId} joined group ${group}`);
+    log.info(`Actor ${connId} joined group ${group}`);
 }
 
 function handleLeaveGroup(conn, msg) {
@@ -42,7 +42,7 @@ function handleLeaveGroup(conn, msg) {
 
 
     if (!isUuid(group)) {
-        conn.ws.sendToAgent(createControlMessage('leave_group_reply', {
+        conn.ws.sendToActor(createControlMessage('leave_group_reply', {
             status: 'failed',
             error: 'invalid_group_id',
             message: 'Invalid group ID provided'
@@ -52,12 +52,12 @@ function handleLeaveGroup(conn, msg) {
 
     groupManager.leaveGroup(connId, group);
 
-    conn.ws.sendToAgent(createControlMessage('leave_group_reply', {
+    conn.ws.sendToActor(createControlMessage('leave_group_reply', {
         status: 'ok',
         group
     }));
 
-    log.info(`Agent ${connId} left group ${group}`);
+    log.info(`Actor ${connId} left group ${group}`);
 }
 
 
@@ -73,51 +73,51 @@ function handlePing(conn, msg) {
     const allowedKeys = ['dest_node_id', 'msg'];
     for (const key of Object.keys(payload)) {
         if (!allowedKeys.includes(key)) {
-            return conn.ws.sendToAgent(createControlMessage('ping_response', {
+            return conn.ws.sendToActor(createControlMessage('ping_response', {
                 error: `invalid field in payload: ${key}`
             }));
         }
     }
 
     if (!isUuid(dest_node_id)) {
-        return conn.ws.sendToAgent(createControlMessage('ping_response', {
+        return conn.ws.sendToActor(createControlMessage('ping_response', {
             error: 'dest_node_id must be a valid UUID'
         }));
     }
 
     if (typeof msg.ttl != 'number' || msg.ttl < 0 || msg.ttl > 255) {
-        return conn.ws.sendToAgent(createControlMessage('ping_response', {
+        return conn.ws.sendToActor(createControlMessage('ping_response', {
             error: 'missing or invalid ttl provided'
         }));
     }
 
     if (typeof pingMessage !== 'string' || pingMessage.length > 64) {
-        return conn.ws.sendToAgent(createControlMessage('ping_response', {
+        return conn.ws.sendToActor(createControlMessage('ping_response', {
             error: 'msg must be a string of 64 characters or fewer'
         }));
     }
 
     // Valid ping — relay to peer router (via nodeMessages for async decoupling)
-    nodeMessages.emit('outbound:agent_ping', msg);
+    nodeMessages.emit('outbound:actor_ping', msg);
 }
 
 function handleDisconnect(conn, msg) {
-    log.info(`Agent ${conn.id} requested disconnect`);
+    log.info(`Actor ${conn.id} requested disconnect`);
 
     // Immediate cleanup
-    cleanAgent(conn);
+    cleanActor(conn);
 
     // Close the socket
     conn.ws.close(); // triggers `ws.on('close')` but it's now a no-op
 }
 
-export function cleanupAgent(conn) {
+export function cleanupActor(conn) {
     const groupManager = panCore.use('groupManager');
-    const agentRegistry = panCore.use('agentRegistry');
-    log.info(`Cleaning up after agent ${conn.id}`);
+    const actorRegistry = panCore.use('actorRegistry');
+    log.info(`Cleaning up after actor ${conn.id}`);
 
-    groupManager.removeAgentFromAllGroups(conn.id);
-    agentRegistry.unregisterAgent(conn.id);
+    groupManager.removeActorFromAllGroups(conn.id);
+    actorRegistry.unregisterActor(conn.id);
 }
 
 export function processControl(conn, msg) {
@@ -135,7 +135,7 @@ export function processControl(conn, msg) {
             handleDisconnect(conn, msg);
             break;
         default:
-            conn.ws.sendToAgent(createErrorMessage(`unknown agent message type: ${msg.payload.msg_type}`, msg));
+            conn.ws.sendToActor(createErrorMessage(`unknown actor message type: ${msg.payload.msg_type}`, msg));
             break;
     } 
 }
@@ -144,5 +144,5 @@ export function processControl(conn, msg) {
 
 export default {
     processControl,
-    cleanupAgent
+    cleanupActor
 }
