@@ -1,73 +1,59 @@
-/**
- * actorConnection.js
- *
- * Defines the structure and behavior of a PAN actor
- *
- * Each connection wraps a WebSocket and includes helper methods to:
- * - Send control and error messages
- * - Reply to messages
- * - Swap out the underlying socket on reconnect
- * - Track and limit malformed message errors
- */
-
-import { v4 as uuidv4 } from 'uuid';
-import { 
-    MAX_PAYLOAD_SIZE, 
-    MAX_JSON_ENVELOPE_SIZE, 
-    ROUTING_ENVELOPE_SIZE, 
-    NULL_ID,
-    validateMessageFromActor, 
-    validateMessageToActor,
-    encodePacket, 
-    decodePacket,
-} from '@ionzero/pan-util';
-
-// ActorConnection stores state for a connected actor.
-// I was trying to avoid a lot of objecty stuff, but we really do
-// need to pass things around a bit... and this gives us a good
-// entrypoint to behavior without scattering imports all over... so
-// I think for now it will do.  
-// JAYK: TODO: Figure out what calls need to be on here. Just send? 
-//             Some other relay routines? 
+// ActorConnection.js
 //
-export default class ActorConnection { 
-    constructor(options = {}) {
-        const conn_id = uuidv4();
+// An actor that has logged in, and its address. It outlives its socket: an
+// actor that loses its connection can come back and be the same actor.
 
-        this.id = conn_id;
-        this.node_id = options.node_id;
-        this.name= options.name || "actor " + conn_id;
-        this.ws = options.ws;
-        this.groups= new Map();
-        this.identifier = options.identifier || uuidv4();
+import { randomUUID } from 'crypto';
+import { encodePacket } from '@ionzero/pan-util';
+import { encodeForActor } from './actorMessages.js';
 
-        return this;
+export default class ActorConnection {
+    /**
+     * @param {object} options
+     * @param {string} options.nodeId - This node.
+     * @param {string} options.urn - The identity that the actor logged in with.
+     * @param {boolean} [options.isSuperActor]
+     */
+    constructor({ nodeId, urn, isSuperActor = false }) {
+        this.id = randomUUID();
+        this.nodeId = nodeId;
+        this.urn = urn;
+        this.isSuperActor = isSuperActor;
+        // Null while the actor is disconnected and may still come back.
+        this.ws = null;
+        this.encoding = null;
     }
 
-    set_status(status) {
-        this.status = status;
+    /**
+     * @param {WebSocket} ws
+     * @param {object} encoding - The packet format on this socket. It can be
+     *   another one than before.
+     */
+    attachSocket(ws, encoding) {
+        this.ws = ws;
+        this.encoding = encoding;
     }
 
-    get_status() {
-        return this.status;
+    detachSocket() {
+        this.ws = null;
     }
 
-    record_group_join(group_id, msg_types) {
-        this.groups.set(group_id, msg_types);
-    }
-
-    record_group_leave(group_id) {
-        this.groups.delete(group_id);
-    }
-
-    send(msg) {
-        // we might be told to send data when our
-        // connection has been disconnected. In this case
-        // we discard the packet;
-        if (this.ws) { 
-            this.ws.send(encodePacket(msg));
+    /**
+     * Sends a complete packet, for example one from another actor. The sender
+     * may use another format, so `version` is always replaced. Returns false
+     * if the actor has no connection at the moment.
+     */
+    send(packet) {
+        if (this.ws === null) {
+            return false;
         }
+        this.ws.send(encodePacket({ ...packet, version: this.encoding }));
+        return true;
+    }
+
+    /** Sends a message from the node itself (see actorMessages.js). */
+    sendControl(message) {
+        const { nodeId, id: connId, encoding } = this;
+        this.ws?.send(encodeForActor(message, { nodeId, connId, encoding }));
     }
 }
-
-

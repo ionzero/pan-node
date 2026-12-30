@@ -1,62 +1,53 @@
 /**
  * wsPeerLink.js
  *
- * WebSocket-backed peer link implementation.
+ * A connection to a peer over a WebSocket.
  */
 
+import { log } from '../../../utils/log.js';
 import PeerLink from '../peerLink.js';
-import { createPacketQueue } from '../../queues/packetQueue.js';
 
-/**
- * Peer link implementation that uses a WebSocket transport.
- */
+// How much may wait for a peer that is slower than we send. Without a limit,
+// one slow peer could use up the memory of the node.
+const MAX_WAITING_BYTES = 16 * 1024 * 1024;
+
 export default class WsPeerLink extends PeerLink {
     /**
-     * Creates a WebSocket peer link.
-     *
      * @param {object} options
-     * @param {WebSocket} options.ws - underlying socket.
-     * @param {'inbound'|'outbound'} options.role - link direction role.
-     * @param {string} [options.expectedUrn] - expected remote URN.
-     * @param {string} [options.expectedNodeId] - expected remote node ID.
+     * @param {WebSocket} options.ws
+     * @param {'inbound'|'outbound'} options.role
+     * @param {string} options.remoteUrn
+     * @param {string} options.remoteNodeId
+     * @param {object} options.protocols - See PeerLink.
      */
-    constructor(options = {}) {
+    constructor(options) {
         super(options);
-
         this.ws = options.ws;
-        this.queue = createPacketQueue({
-            sendFn: (packet) => {
-                if (this.isOpen()) {
-                    this.ws.send(packet);
-                }
-            }
-        });
     }
 
-    /**
-     * Returns true when the websocket is currently open.
-     */
     isOpen() {
-        return Boolean(this.ws && this.ws.readyState === this.ws.OPEN);
+        return this.ws.readyState === this.ws.OPEN;
     }
 
     /**
-     * Sends a packet through the queue.
-     *
-     * @param {Uint8Array|Buffer} packet
-     * @returns {boolean}
+     * Sends the bytes of one packet. Closes the connection if too much is
+     * waiting. Only leaving out this packet would be worse: it can be a routing
+     * message, and the two nodes would then disagree without knowing it. After
+     * connecting again, they tell each other everything anew.
      */
     send(packet) {
-        return this.queue.enqueue(packet);
+        if (!this.isOpen()) {
+            return;
+        }
+        if (this.ws.bufferedAmount > MAX_WAITING_BYTES) {
+            log.warn(`[node] Closing the connection with ${this.remoteUrn}: it is too slow`);
+            this.ws.terminate();
+            return;
+        }
+        this.ws.send(packet);
     }
 
-    /**
-     * Closes the websocket transport and drains queue state.
-     */
     close() {
-        this.queue.shutdown();
-        if (this.ws) {
-            this.ws.close();
-        }
+        this.ws.close();
     }
 }

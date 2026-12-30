@@ -1,458 +1,133 @@
 /**
  * nodeServer.js
  *
- * WebSocket server/client for node-to-node links.
- * Implements node-only control handshake:
- *  - incoming: empty helo -> iam -> auth
- *  - outgoing: helo -> iam -> auth -> auth.ok
+ * Connections between nodes: listens for peers, and dials others. Which ones is
+ * in PeerList.js, what happens on each connection in peerSession.js, and when to
+ * dial again in PeerDialer.js.
  */
 
-import fs from 'fs';
-import JSON5 from 'json5';
-import { WebSocketServer } from 'ws';
-import { v4 as uuidv4 } from 'uuid';
+import { createHash } from 'crypto';
+import WebSocket, { WebSocketServer } from 'ws';
+import { MAX_PACKET_SIZE, nodeIdForUrn } from '@ionzero/pan-util';
 import panCore from '../panCore.js';
 import { log } from '../utils/log.js';
-import { createAttestation, validateVouchToken } from 'vouchsafe';
-import {
-    PAN_ENCODING_BINARY,
-    NULL_ID,
-    decodePacket,
-    encodePacket
-} from '@ionzero/pan-util';
-import nodeMessages from '../utils/nodeMessages.js';
-import { createWsLinkManager } from './network/linkManagers/wsLinkManager.js';
+import { DEFAULT_PEER_LIMITS } from '../utils/messageLimits.js';
+import { createWebServer, refuseConnection, startListening, stopListening } from '../utils/webSocketServer.js';
+import { PeerDialer } from './PeerDialer.js';
+import { PeerList } from './PeerList.js';
+import { PeerSession } from './peerSession.js';
 
-const DEFAULT_NODE_PORT = 5874;
-const NODE_CONTROL_PACKET_TYPE = 0x80;
-const NODE_AUTH_PURPOSE = 'node-auth';
-
-const NodeServer = {
-    config: {
-        port: DEFAULT_NODE_PORT,
-        max_connections: 1000,
-        peering: {
-            trusted_identities: [],
-            outbound_peers: []
-        },
-        identity: {
-            identity_file: null
-        }
-    },
-    wss: null,
-    identity: null,
-    wsLinkManager: null
+const DEFAULT_CONFIG = {
+    port: 5874,
+    connect_timeout: 3,     // Seconds to send the helo
+    auth_timeout: 10,       // Seconds to log in after that
+    max_connections: 1000,
+    ping_interval: 30,      // Seconds of silence before asking whether a peer is there
+    silence_timeout: 90,    // Seconds of silence before giving up on it
+    redial_delay_min: 1,    // Seconds before connecting again to a lost peer
+    redial_delay_max: 60,   // The delay doubles with each try, up to this
+    max_added_peers: 1000   // How many nodes SuperActors can add
 };
 
-function getPacketTypeByte(buffer) {
-    const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
-    return bytes[6];
-}
-
-function decodePayload(payload) {
-    if (!payload || payload.length === 0) {
+/**
+ * Returns what this TLS connection shows about the other side, for
+ * isLinkVerified(). Returns null for a connection without TLS.
+ */
+function describeLink(socket, url) {
+    if (!socket.encrypted) {
         return null;
     }
 
-    const text = new TextDecoder().decode(payload);
-    return JSON.parse(text);
-}
-
-function encodePayload(obj) {
-    if (!obj) {
-        return new Uint8Array(0);
-    }
-
-    return new TextEncoder().encode(JSON.stringify(obj));
-}
-
-function sendNodeControl(ws, msgType, data = {}) {
-    const nodeId = panCore.getNodeId();
-    const payload = msgType ? { msg_type: msgType, ...data } : null;
-
-    const packet = {
-        version: PAN_ENCODING_BINARY,
-        spread: 0,
-        ttl: 1,
-        type: NODE_CONTROL_PACKET_TYPE,
-        flags: 0,
-        from: {
-            node_id: nodeId,
-            conn_id: NULL_ID
-        },
-        to: {
-            id: ws.nodeLink?.remoteNodeId || NULL_ID,
-            sub_id: NULL_ID
-        },
-        payload: encodePayload(payload)
+    const certificate = socket.getPeerCertificate();
+    const fingerprint = createHash('sha256').update(certificate.raw).digest('hex');
+    return {
+        certificateFingerprint: fingerprint,
+        // True only if a certificate authority issued it for this hostname.
+        confirmedHostname: socket.authorized ? new URL(url).hostname : undefined
     };
-
-    const encoded = encodePacket(packet);
-    if (ws.nodeLink && typeof ws.nodeLink.send === 'function') {
-        ws.nodeLink.send(encoded);
-    } else {
-        ws.send(encoded);
-    }
 }
 
-function getTokenNonce(decoded) {
-    if (decoded?.nonce) return decoded.nonce;
-    if (decoded?.session_nonce) return decoded.session_nonce;
-    return null;
-}
-
-function isTrustedIdentity(urn, decoded, trusted) {
-    const entry = trusted.find((item) => item.urn === urn);
-    if (!entry) {
-        return { ok: false, reason: 'untrusted_identity' };
-    }
-
-    if (Array.isArray(entry.purposes) && entry.purposes.length > 0) {
-        if (!entry.purposes.includes(decoded?.purpose)) {
-            return { ok: false, reason: 'invalid_purpose' };
-        }
-    }
-
-    if (Array.isArray(entry.allow_node_ids) && entry.allow_node_ids.length > 0) {
-        if (!entry.allow_node_ids.includes(decoded?.node_id)) {
-            return { ok: false, reason: 'node_id_not_allowed' };
-        }
-    }
-
-    return { ok: true, entry };
-}
-
-async function createNodeAuthToken(identity, nodeId, nonce) {
-    if (!identity?.identity?.urn || !identity?.identity?.keypair) {
-        throw new Error('node identity missing urn or keypair');
-    }
-
-    return createAttestation(identity.identity.urn, identity.identity.keypair, {
-        purpose: NODE_AUTH_PURPOSE,
-        node_id: nodeId,
-        nonce,
-        i_am: identity.identity.urn,
-        exp: Math.floor(Date.now() / 1000) + 60,
-    });
-}
-
-async function handleNodeMessage(ws, buffer) {
-    let packet;
-    let packetTypeByte;
-
-    try {
-        packet = decodePacket(buffer);
-        packetTypeByte = getPacketTypeByte(buffer);
-    } catch (err) {
-        log.warn(`[node] bad packet from peer: ${err.message}`);
-        ws.close();
-        return;
-    }
-
-    const link = ws.nodeLink;
-
-    if (!link) {
-        ws.close();
-        return;
-    }
-
-    if (packetTypeByte !== NODE_CONTROL_PACKET_TYPE && link.state !== 'authed') {
-        ws.close();
-        return;
-    }
-
-    if (packetTypeByte !== NODE_CONTROL_PACKET_TYPE) {
-        if (link.state === 'authed') {
-            nodeMessages.emit('inbound:node_packet', {
-                packet,
-                packet_type: packetTypeByte,
-                link
-            });
-        }
-        return;
-    }
-
-    let payload;
-    try {
-        payload = decodePayload(packet.payload);
-    } catch (err) {
-        log.warn(`[node] invalid JSON payload: ${err.message}`);
-        ws.close();
-        return;
-    }
-
-    const msgType = payload?.msg_type;
-
-    if (link.state === 'new') {
-        if (payload && payload.msg_type !== 'helo') {
-            ws.close();
-            return;
-        }
-
-        const allowedKeys = payload ? ['msg_type'] : [];
-        if (payload && Object.keys(payload).some((key) => !allowedKeys.includes(key))) {
-            ws.close();
-            return;
-        }
-
-        link.remoteNodeId = packet.from.node_id;
-        link.state = 'sent_iam';
-        link.nonce = uuidv4();
-
-        sendNodeControl(ws, 'iam', {
-            urn: NodeServer.identity?.identity?.urn,
-            session_nonce: link.nonce
-        });
-        return;
-    }
-
-    if (link.state === 'await_iam') {
-        if (msgType !== 'iam') {
-            ws.close();
-            return;
-        }
-
-        if (!payload?.urn || !payload?.session_nonce) {
-            ws.close();
-            return;
-        }
-
-        if (link.expectedUrn && link.expectedUrn !== payload.urn) {
-            ws.close();
-            return;
-        }
-
-        if (link.expectedNodeId && link.expectedNodeId !== packet.from.node_id) {
-            ws.close();
-            return;
-        }
-
-        link.remoteNodeId = packet.from.node_id;
-        link.remoteUrn = payload.urn;
-        link.nonce = payload.session_nonce;
-        link.state = 'auth_sent';
-
-        try {
-            const token = await createNodeAuthToken(NodeServer.identity, panCore.getNodeId(), link.nonce);
-            sendNodeControl(ws, 'auth', {
-                token,
-                nonce: link.nonce
-            });
-        } catch (err) {
-            log.error(`[node] failed to create auth token: ${err.message}`);
-            ws.close();
-        }
-
-        return;
-    }
-
-    if (link.state === 'sent_iam') {
-        if (msgType !== 'auth') {
-            ws.close();
-            return;
-        }
-
-        if (!payload?.token || !payload?.nonce) {
-            ws.close();
-            return;
-        }
-
-        if (payload.nonce !== link.nonce) {
-            ws.close();
-            return;
-        }
-
-        let decoded;
-        try {
-            decoded = await validateVouchToken(payload.token);
-        } catch (err) {
-            sendNodeControl(ws, 'auth.failed', { reason: 'invalid_token' });
-            ws.close();
-            return;
-        }
-
-        const tokenNonce = getTokenNonce(decoded);
-        if (!tokenNonce || tokenNonce !== link.nonce) {
-            sendNodeControl(ws, 'auth.failed', { reason: 'nonce_mismatch' });
-            ws.close();
-            return;
-        }
-
-        if (decoded?.node_id && decoded.node_id !== packet.from.node_id) {
-            sendNodeControl(ws, 'auth.failed', { reason: 'node_id_mismatch' });
-            ws.close();
-            return;
-        }
-
-        const trusted = isTrustedIdentity(decoded?.iss, decoded, NodeServer.config.peering.trusted_identities || []);
-        if (!trusted.ok) {
-            sendNodeControl(ws, 'auth.failed', { reason: trusted.reason });
-            ws.close();
-            return;
-        }
-
-        link.remoteUrn = decoded?.iss;
-        link.state = 'authed';
-
-        const peerRegistry = panCore.use('peerRegistry');
-        peerRegistry.registerPeer(link.remoteNodeId, ws, {
-            urn: link.remoteUrn,
-            role: link.role
-        });
-
-        sendNodeControl(ws, 'auth.ok', { node_id: panCore.getNodeId() });
-        return;
-    }
-
-    if (link.state === 'auth_sent') {
-        if (msgType === 'auth.ok') {
-            link.state = 'authed';
-            const peerRegistry = panCore.use('peerRegistry');
-            peerRegistry.registerPeer(link.remoteNodeId, ws, {
-                urn: link.remoteUrn,
-                role: link.role
-            });
-            return;
-        }
-
-        if (msgType === 'auth.failed') {
-            ws.close();
-            return;
-        }
-
-        ws.close();
-        return;
-    }
-}
-
-function attachConnectionHandlers(ws) {
-    /**
-     * Handles packets received on this websocket and routes them to the
-     * node handshake/data path.
-     */
-    ws.on('message', (buffer) => {
-        handleNodeMessage(ws, buffer).catch((err) => {
-            log.error(`[node] message handling error: ${err.message}`);
-            ws.close();
-        });
-    });
-
-    /**
-     * Unregisters peer state when the transport closes.
-     */
-    ws.on('close', () => {
-        const peerRegistry = panCore.use('peerRegistry');
-        const remoteNodeId = ws.nodeLink?.remoteNodeId;
-        if (remoteNodeId) {
-            peerRegistry.unregisterPeer(remoteNodeId);
-        }
-    });
-}
-
-function handleIncomingConnection(ws) {
-    ws.nodeLink = NodeServer.wsLinkManager.createInboundLink(ws);
-
-    attachConnectionHandlers(ws);
-}
-
-function connectOutboundPeer(peerConfig) {
-    if (!peerConfig?.url) {
-        return;
-    }
-
-    const link = NodeServer.wsLinkManager.connectOutboundPeer(peerConfig);
-    const ws = link?.ws;
-    if (!ws) {
-        return;
-    }
-    ws.nodeLink = link;
-
-    ws.on('open', () => {
-        sendNodeControl(ws, 'helo');
-    });
-
-    attachConnectionHandlers(ws);
-}
-
-function loadNodeIdentity(config) {
-    if (!config?.identity?.identity_file) {
-        throw new Error('node identity_file required for node peering');
-    }
-
-    const raw = fs.readFileSync(config.identity.identity_file, 'utf-8');
-    const parsed = JSON5.parse(raw);
-
-    const identity = {
-        ...config.identity,
-        identity: {
-            ...parsed
-        }
+export async function initialize(userConfig = {}) {
+    const config = {
+        ...DEFAULT_CONFIG,
+        ...userConfig,
+        spam_protection: { ...DEFAULT_PEER_LIMITS, ...userConfig.spam_protection }
     };
+    const peering = config.peering ?? {};
+    const peerList = new PeerList({ peering, maxAdded: config.max_added_peers, createDialer });
 
-    delete identity.identity_file;
-
-    return identity;
-}
-
-export async function initialize(config = {}) {
-    const configOptions = ['port', 'max_connections', 'peering', 'identity'];
-
-    configOptions.forEach((key) => {
-        if (typeof config[key] !== 'undefined') {
-            if (key === 'peering' || key === 'identity') {
-                NodeServer.config[key] = {
-                    ...NodeServer.config[key],
-                    ...config[key]
-                };
-            } else {
-                NodeServer.config[key] = config[key];
-            }
+    /** Decides whether a node may connect to us. `login` is its message. */
+    async function isAdmitted(urn, login) {
+        if (peerList.isAccepted(urn)) {
+            return true;
         }
+        return peering.ask_superactor === true && panCore.use('admitCommands').ask('peer', urn, login);
+    }
+
+    const webServer = createWebServer(panCore.use('certificate'));
+    const wss = new WebSocketServer({ server: webServer, maxPayload: MAX_PACKET_SIZE });
+
+    wss.on('connection', (ws) => {
+        if (wss.clients.size > config.max_connections) {
+            log.warn('[node] Refused a peer connection: too many are open');
+            refuseConnection(ws);
+            return;
+        }
+        new PeerSession(ws, config).acceptLogin(isAdmitted);
     });
 
-    NodeServer.identity = loadNodeIdentity(NodeServer.config);
-    NodeServer.wsLinkManager = createWsLinkManager();
-
-    NodeServer.wss = new WebSocketServer({
-        port: NodeServer.config.port
+    // The WebSocket server repeats the errors of its web server. startListening
+    // reports the ones that matter at startup, so this only keeps a later one
+    // from ending the process.
+    wss.on('error', (error) => {
+        log.error(`[node] Server error: ${error.message}`);
     });
 
-    NodeServer.wss.on('connection', handleIncomingConnection);
+    function dial(peer) {
+        const { url } = peer;
+        const ws = new WebSocket(url, {
+            maxPayload: MAX_PACKET_SIZE,
+            // A host that is gone may not even refuse the connection.
+            handshakeTimeout: config.connect_timeout * 1000,
+            // This accepts any certificate, because a peer may have made its
+            // own. The handshake then checks that it belongs to the peer.
+            rejectUnauthorized: false
+        });
+        const session = new PeerSession(ws, config);
 
-    NodeServer.wss.on('listening', () => {
-        log.info(`[node] Node WebSocket server listening on port ${NodeServer.config.port}`);
-    });
+        let link = null;
+        ws.on('upgrade', (response) => {
+            link = describeLink(response.socket, url);
+        });
+        ws.on('open', () => session.logIn(peer, link));
+        return ws;
+    }
 
-    NodeServer.wss.on('error', (err) => {
-        log.error('[node] Node WebSocket server error:', err);
-    });
+    function createDialer(peer) {
+        const nodeId = nodeIdForUrn(peer.urn);
+        return new PeerDialer({
+            dial: () => dial(peer),
+            isConnected: () => Boolean(panCore.use('peerRegistry').getPeer(nodeId)?.isOpen()),
+            minDelay: config.redial_delay_min * 1000,
+            maxDelay: config.redial_delay_max * 1000
+        });
+    }
 
-    const outboundPeers = NodeServer.config.peering?.outbound_peers || [];
-    outboundPeers.forEach((peer) => connectOutboundPeer(peer));
+    await startListening(webServer, { port: config.port });
+    log.info(`[node] Listening for peers on port ${config.port}`);
+
+    peerList.start();
 
     return {
+        peerList,
         shutdown: async () => {
-            const closePromises = [];
-            NodeServer.wsLinkManager.shutdown();
-
-            if (NodeServer.wss) {
-                closePromises.push(new Promise((resolve, reject) => {
-                    NodeServer.wss.close((err) => {
-                        if (err) return reject(err);
-                        resolve();
-                    });
-                }));
-            }
-
-            await Promise.all(closePromises);
+            peerList.stop();
+            await stopListening(webServer, wss);
         },
-        getStatus: () => {
-            const peerRegistry = panCore.use('peerRegistry');
-            return {
-                port: NodeServer.config.port,
-                connectedPeers: peerRegistry.getPeerCount?.() || 0
-            };
-        }
+        getStatus: () => ({
+            port: config.port,
+            connectedPeers: panCore.use('peerRegistry').getPeerCount()
+        })
     };
 }
 

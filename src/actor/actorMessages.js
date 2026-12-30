@@ -1,35 +1,38 @@
-// actorMessages
-
-import { v4 as uuidv4 } from 'uuid';
+// actorMessages.js
 //
-// Routines to create messages for delivery to actors.
-export function createControlMessage(msg_type, payload, msg_id) {
-    
-    let new_msg = {
-        payload: { 
-            ...payload,
-            msg_type: msg_type
-        },
-        type: "control",
-        msg_id: msg_id || uuidv4()
-    };
+// Creates the control messages that a node sends to its actors.
 
-    //console.log(new_msg);
-    return new_msg;
+import { randomUUID } from 'crypto';
+import { NULL_ID, encodePacket } from '@ionzero/pan-util';
+
+export function createControlMessage(msg_type, content) {
+    return {
+        type: 'control',
+        msg_id: randomUUID(),
+        payload: { ...content, msg_type }
+    };
+}
+
+/** `details` can hold a `message` for people, and `in_reply_to`. */
+export function createErrorMessage(error_type, details) {
+    return createControlMessage('error', { ...details, error_type });
 }
 
 /**
- * Sends an error response over a raw WebSocket connection.
+ * Addresses a control message and returns the bytes to send.
  *
- * @param {WebSocket} ws - Target socket
- * @param {object} error - Error object with type and message
- * @param {object} original - Original message for context (optional)
+ * @param {object} message - From one of the functions above.
+ * @param {object} actor
+ * @param {string} actor.nodeId - This node.
+ * @param {string} [actor.connId] - It has no address until it logs in.
+ * @param {object} actor.encoding - The packet format that it uses.
  */
-export function createErrorMessage(error_type, error) {
-    let errorPayload = { 
-        ...error,
-        error_type: error_type || 'unknown',
-    };
-
-    return createControlMessage('error', errorPayload);
+export function encodeForActor(message, { nodeId, connId = NULL_ID, encoding }) {
+    return encodePacket({
+        ...message,
+        version: encoding,
+        ttl: 1,
+        from: { node_id: nodeId, conn_id: NULL_ID },
+        to: { node_id: nodeId, conn_id: connId }
+    });
 }

@@ -1,292 +1,110 @@
 /**
  * actorAuthManager.js
  *
- * Manages authentication requests for actors connecting to the network.
+ * Decides which actors may connect. The handshake has already proved who the
+ * actor is, so the only question left is whether that identity is welcome.
  *
- * Supports pluggable authentication methods (e.g. local, special-actor relay),
- * with retries, timeouts, and per-request callback handling.
- *
- * In the future, all auth requests will be relayed to a special actor and
- * validated via Vouchsafe tokens — this file will serve as the dispatcher.
+ * The configuration names one or more methods, and the order to try them in.
+ * One that says yes is enough. The type 'local' uses a list of the operator, and
+ * 'superactor' asks the SuperActors that are connected.
  */
 
-import { v4 as uuidv4 } from 'uuid';
-import jwt from 'jsonwebtoken';
+import { validateTrustChain, validateVouchToken } from 'vouchsafe';
+import { PURPOSES } from '@ionzero/pan-util';
+import panCore from '../panCore.js';
 import { log } from '../utils/log.js';
-import { getTrustValidator } from './vouchsafeTrust.js';
-// import { relayAuthToActor } from './relayActor.js'; // Future: enable dynamic dispatch to an auth actor
+import { createTrustedIssuers } from './trustedIssuers.js';
 
-const pendingAuthRequests = new Map(); // auth_request_id → { callback, tries }
-const pendingConnectTimeouts = {}; // track auth timeouts
-
-let config = {
+const DEFAULT_CONFIG = {
     order: ['local'],
-    max_tries: 2,
-    timeout_ms: 3000,
     methods: {
-        local: {
-            type: 'local',
-            allow_untrusted_actors: true,
-            trusted_actors_config_file: "trusted_actors.json"
-        }
+        local: { type: 'local', allow_untrusted_actors: true }
     }
 };
 
-let methods = {};
+// Checking a token is slow, and these come from someone we do not trust yet.
+const MAX_SUPPORTING_TOKENS = 50;
 
-/**
- * Initializes the actorAuthManager with configuration.
- *
- * @param {object} userConfig - Optional override for default settings.
- * @returns {object} API for submitting authentication requests.
- */
 export async function initialize(userConfig = {}) {
-    config = {
-        ...config,
-        ...userConfig
-    };
-    // load the local trust validator on initialize
-    methods.local = getTrustValidator('local', { path: config.methods.local.trusted_actors_config_file });
+    const config = { ...DEFAULT_CONFIG, ...userConfig };
 
-    log.info('[actorAuthManager] Initialized with methods:', config.order.join(' → '));
+    // The configuration has been checked, so every method exists.
+    const methods = config.order.map((name) => createMethod(config.methods[name]));
+
+    /**
+     * @param {string} urn - The identity of the actor.
+     * @param {object} login - Its `auth` message, with an optional `credential`
+     *   and supporting `tokens`.
+     */
+    async function isAdmitted(urn, login) {
+        for (const isWelcome of methods) {
+            try {
+                if (await isWelcome(urn, login) === true) {
+                    return true;
+                }
+            } catch (error) {
+                // A check that fails must never let anyone in.
+                log.warn(`[auth] Could not check ${urn}: ${error.message}`);
+            }
+        }
+        return false;
+    }
 
     return {
-        shutdown,
-        submitAuthRequest
+        isAdmitted,
+        shutdown: async () => {}
     };
 }
 
-export async function shutdown() {
-    log.info('[actorAuthManager] Shutting Down')
-    // clean up connect timeouts on shutdown
-    Object.keys(pendingConnectTimeouts).forEach((timeout) => {
-        clearTimeout(timeout);
-    });
+function createMethod(method) {
+    if (method.type === 'superactor') {
+        return (urn, login) => panCore.use('admitCommands').ask('actor', urn, login);
+    }
+    return createLocalMethod(method);
 }
 
-/**
- * Public entry point to authenticate an actor.
- * Registers a callback and starts the auth attempt process.
- *
- * @param {object} authPayload - Data provided by the client for authentication.
- * @param {function} callback - Called with auth result (success or failure).
- */
-export function submitAuthRequest(authPayload, callback) {
-    const authRequestId = uuidv4();
-
-    pendingAuthRequests.set(authRequestId, {
-        callback,
-        tries: 0
-    });
-
-    attemptAuth(authRequestId, authPayload);
-}
-
-/**
- * Core logic to attempt authentication using one method in the configured order.
- * Handles retries and timeout.
- *
- * @param {string} authRequestId
- * @param {object} authPayload
- */
-async function attemptAuth(authRequestId, authPayload) {
-    const pending = pendingAuthRequests.get(authRequestId);
-    if (!pending) return;
-
-    const methodName = config.order[pending.tries];
-
-    if (!methodName) {
-        finishAuthRequest(authRequestId, { success: false, error: 'No auth methods left' });
-        return;
+function createLocalMethod(method) {
+    if (method.allow_untrusted_actors === true) {
+        return async () => true;
     }
 
-    pending.tries++;
+    const getTrustedIssuers = createTrustedIssuers(method.trusted_actors_config_file);
 
-    const methodConfig = config.methods[methodName];
+    return async (urn, login) => {
+        const issuers = getTrustedIssuers();
+        const isListed = Object.hasOwn(issuers, urn) && issuers[urn].includes(PURPOSES.ACTOR_CONNECT);
 
-    if (!methodConfig || !methodConfig.type) {
-        throw new Error(`Invalid auth method config for '${methodName}'`);
-    }
-
-    try {
-        let authPromise;
-
-        switch (methodConfig.type) {
-            case 'local':
-                authPromise = performLocalAuth(authPayload, methodConfig);
-                break;
-
-            case 'special-actor':
-                authPromise = relayAuthToActor(authRequestId, authPayload, methodConfig);
-                break;
-
-            default:
-                throw new Error(`Unknown auth type: ${methodConfig.type}`);
-        }
-
-        let connect_timeout;
-        const timeoutPromise = new Promise((_, reject) => {
-            connect_timeout = setTimeout(() => {
-                delete pendingConnectTimeouts[connect_timeout];
-                console.log('connect timeout', connect_timeout);
-                reject(new Error('Auth timeout'))
-            }, config.timeout_ms);
-            pendingConnectTimeouts[connect_timeout] = connect_timeout;
-        });
-
-        const result = await Promise.race([authPromise, timeoutPromise]);
-        clearTimeout(connect_timeout);
-
-        finishAuthRequest(authRequestId, result);
-    } catch (err) {
-        console.log(err);
-        log.error(err);
-
-        log.warn(`[actorAuthManager] Auth method '${methodName}' failed:`, err.message || err);
-
-        if (pending.tries < config.max_tries) {
-            attemptAuth(authRequestId, authPayload);
-        } else {
-            finishAuthRequest(authRequestId, {
-                success: false,
-                error: err.message || err
-            });
-        }
-    }
-}
-
-/**
- * Finalizes an auth attempt by calling the registered callback.
- *
- * @param {string} authRequestId
- * @param {object} result - Auth result (e.g., success, error, actor info)
- */
-function finishAuthRequest(authRequestId, result) {
-    const pending = pendingAuthRequests.get(authRequestId);
-    if (!pending) return;
-
-    pendingAuthRequests.delete(authRequestId);
-
-    pending.callback(result);
-}
-
-/**
- * Handles replies from an external actor providing the result of a delegated auth request.
- *
- * @param {object} msg - The relay message from the auth actor.
- */
-export function handleAuthActorReply(msg) {
-    const { auth_request_id, success, node_id, conn_id, auth_key } = msg.payload;
-
-    finishAuthRequest(auth_request_id, {
-        success,
-        node_id,
-        conn_id,
-        auth_key
-    });
-}
-
-// --- Internal local-only fallback auth method ---
-
-/**
- * Performs basic local token validation using a shared secret.
- * Only used in early deployments; intended for removal later.
- *
- * @param {object} authPayload - Contains a JWT token.
- * @param {object} methodConfig - Must include a `secret` for verification.
- * @returns {Promise<object>} Result object with success or failure.
- */
-async function performLocalAuth(authPayload, methodConfig) {
-    if (!authPayload.token) {
-        return {
-            success: false,
-            error: 'Missing token'
-        };
-    }
-
-    // step one, validate the token.
-    
-    let decoded;
-
-    try {
-        decoded = await methods.local.validateToken(authPayload.token);
-//        log.warn('MMMMMMMMMMMMMMMMm', decoded);
-    } catch (err) {
-        log.warn('Local auth failed, token error: ', err);
-        return {
-            success: false,
-            error: 'Access Denied'
-        };
-    }
-
-//    log.warn("XXXXX", methodConfig);
-    if (methodConfig.allow_untrusted_actors) {
-        return {
-            success: true,
-            info: {
-                actor_name: decoded.identifier || decoded.iss,
-                vouchsafe_id: decoded.iss,
-                identifier: decoded.iss
-            },
-            token: decoded
-        };
-    };
-    
-//    log.warn("YYYYY Attempting trust test", decoded);
-    let trustResult;
-    // If we are here, the token validated, but we don't know if we trust it.
-    try {
-        trustResult = await methods.local.isTokenTrusted(authPayload.token, authPayload.tokens, ['actor-connect']);
-        if (trustResult.trusted) {
-            return {
-                success: true,
-                info: {
-                    actor_name: trustResult.decoded.identifier || trustResult.decoded.iss,
-                    vouchsafe_id: trustResult.decoded.iss
-                },
-                token: trustResult.decoded
-            };
-        } else {
-            log.warn('Local auth failed, issuer not trusted for actor-connect. ');
-            return {
-                success: false,
-                error: 'Access Denied'
-            };
-        }
-    } catch (err) {
-        log.warn('Local auth failed, trust check error: ', err);
-        return {
-            success: false,
-            error: 'Access Denied'
-        };
-    }
-
-    // we shouldn't be able to get here... but just in case.
-    return {
-        success: false,
-        error: 'Access Denied'
+        return isListed || hasTrustedCredential(urn, login, issuers);
     };
 }
 
-// --- Stubbed out relay method for future implementation ---
-
 /**
- * Placeholder for relaying auth requests to an external actor.
+ * Checks whether someone on the operator's list has vouched for this actor.
  *
- * Future: send request to special actor that verifies Vouchsafe token.
- *
- * @param {string} authRequestId
- * @param {object} authPayload
- * @param {object} methodConfig
+ * A vouch covers one token, and the login token is new every time. So the
+ * vouch is for another token, the credential, which the actor can use again.
  */
-export async function relayAuthToActor(authRequestId, authPayload, methodConfig) {
-    // TODO: Implement actual actor relay logic for Vouchsafe verification
-    throw new Error('No actor available');
+async function hasTrustedCredential(urn, login, issuers) {
+    const { credential, tokens = [] } = login;
+
+    if (typeof credential !== 'string') {
+        return false;
+    }
+    if (!Array.isArray(tokens) || tokens.length > MAX_SUPPORTING_TOKENS) {
+        return false;
+    }
+
+    // A credential is not secret. Someone else's proves nothing about the
+    // actor that is logging in.
+    const claims = await validateVouchToken(credential);
+    if (claims.iss !== urn || claims.kind !== 'vch:attest' || claims.purpose !== PURPOSES.ACTOR_CONNECT) {
+        return false;
+    }
+
+    const result = await validateTrustChain(tokens, credential, issuers, [PURPOSES.ACTOR_CONNECT]);
+    return result.valid;
 }
 
-export default { 
-    initialize,
-    shutdown,
-    submitAuthRequest,
-    handleAuthActorReply
+export default {
+    initialize
 };

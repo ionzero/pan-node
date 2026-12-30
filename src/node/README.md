@@ -2,37 +2,30 @@
 
 ## Purpose
 
-The `src/node` layer handles node identity, peer connectivity, and cross-node message relay for PAN.
+The `src/node` layer handles peer connectivity and cross-node message relay for PAN.
 
 ## High-Level Flow
 
-1. `nodeRouter.js` establishes the local node ID (load persisted ID or generate one).
-2. `nodeServer.js` starts the node WebSocket server and manages peer handshake/auth.
-3. Authenticated peers are stored in `peerRegistry.js`.
-4. `network/switchPlane.js` listens to message-bus events and delegates routing.
-5. `routing/nodeRouter.js` + `routing/fabricManager.js` forward outbound packets to peers and deliver inbound packets to local actors.
+1. `nodeServer.js` listens for peers, and dials the ones in the configuration.
+2. `peerSession.js` runs the handshake on each connection (see `../handshake`).
+3. Peers that have logged in are stored in `peerRegistry.js`.
+4. Everything a peer sends goes to the core in `../routing`.
 
 ## Core Modules
-
-### Identity and State
-
-- `nodeRouter.js`
-  - Loads/generates node ID.
-  - Persists node ID to disk when configured.
-- `nodeStatus.js`
-  - Stores node state (node ID, clusterhead/gateway flags).
 
 ### Server and Peer Management
 
 - `nodeServer.js`
-  - Hosts peer WebSocket server.
-  - Performs node handshake (`helo -> iam -> auth`).
-  - Validates Vouchsafe auth tokens and trusted identities.
-  - Registers/removes peers in `peerRegistry`.
+  - Hosts the peer WebSocket server and opens outbound connections.
+  - Two lists in the configuration: `connect_to`, and `accept_from` for those that may connect to us.
+- `PeerList.js`
+  - Whom the node accepts and whom it dials: from the configuration, and from SuperActors.
+- `peerSession.js`
+  - One connection, from opening to closing: limits, handshake, and passing on packets.
+- `PeerDialer.js`
+  - Keeps trying to connect to one peer from the configuration.
 - `peerRegistry.js`
-  - In-memory map of connected peers keyed by remote node ID.
-- `specialActorRegistry.js`
-  - Tracks special actors and declared capabilities.
+  - Connected peers by node ID. Keeps one link when two nodes dial each other.
 
 ### Network Abstractions
 
@@ -40,34 +33,31 @@ The `src/node` layer handles node identity, peer connectivity, and cross-node me
   - Base link abstraction and shared metadata/state.
 - `network/links/wsPeerLink.js`
   - WebSocket-backed link implementation.
-- `network/links/localPeerLink.js`
-  - Local/in-process link implementation.
-- `network/linkManagers/wsLinkManager.js`
-  - Creates and manages inbound/outbound WebSocket links.
-- `queues/packetQueue.js`
-  - FIFO queue for serialized outbound packet writes.
 
-### Routing and Relay
+## Routing
 
-- `network/switchPlane.js`
-  - Subscribes to node message bus events and delegates routing work.
-- `routing/nodeRouter.js`
-  - Routing-plane entry point for outbound/inbound packet handling.
-- `routing/fabricManager.js`
-  - Packet fanout to peers and local packet delivery to actors.
+`../routing` holds the core of the node. It serves actors and peers alike.
 
-## Event Bus Integration
+- `Forwarder.js`
+  - Delivers packets to actors here, and passes them on to other nodes.
+- `RoutingHost.js`
+  - Stands between the core and the routing plugins.
+- `RoutingPlugin.js`
+  - What a plugin can be asked and told. Start here to write one.
+- `SeenMessages.js`
+  - Recognizes group messages that arrive a second time.
+- `FailureNotices.js`
+  - Tells the sender of a message that it could not be delivered, if the sender asked.
+- `RemotePings.js`
+  - Pings nodes that are not neighbors, for actors that may do that.
+- `PendingReplies.js`
+  - Remembers which actor a reply is for. Other nodes do not know that.
+- `plugins/`
+  - `neighborTables/` finds the way to other nodes, as in `NodeRouting.md`.
+  - `taggedInterest/` finds out who wants a group, as in `GroupRouting.md`.
 
-`switchPlane` binds node-side routing to `nodeMessages` events:
+`../superactor` lets SuperActors configure the node, as in `SuperActors.md` and `NodeCommands.md`. Start with `ControlPlane.js`.
 
-- `outbound:actor_broadcast` -> forward broadcast over peer fabric.
-- `outbound:actor_direct` -> forward direct message over peer fabric.
-- `inbound:node_packet` -> deliver packet to local actor recipients.
+`../sealing` encrypts direct messages between nodes, as in `SealedMessages.md`.
 
-## Current Direction
-
-The node layer now mirrors the actor layer structure:
-
-- Server lifecycle in `nodeServer` (similar to `actorServer`).
-- Link abstraction (`PeerLink` / `WsPeerLink`) similar to `ActorConnection` role.
-- Routing delegation (`switchPlane` -> routing plane) similar to server -> router separation in the actor stack.
+`../advertisement` holds what nodes say about themselves, signed, and their encryption keys.

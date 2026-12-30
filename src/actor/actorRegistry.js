@@ -1,79 +1,81 @@
 /**
  * actorRegistry.js
  *
- * Tracks connected actor connections and their session auth keys.
- *
- * Each actor is identified by a connection ID and has an associated random
- * auth key to allow short-term resumption of a session. This is useful for
- * handling temporary disconnects or interruptions in actor connectivity.
- *
- * Exposes functions to register, unregister, resume, and look up actors,
- * as well as a shutdown method to clear the registry.
+ * The actors of this node, by connection ID. An actor that lost its connection
+ * stays here for a while, so that it can come back with the same address.
  */
 
-import panCore from '../panCore.js';
-import crypto from 'crypto';
+export async function initialize() {
+    const actors = new Map();         // connId → ActorConnection
+    const removalTimers = new Map();  // connId → timer, while disconnected
 
-/**
- * Initializes the actor registry.
- *
- * @param {object} config - Optional configuration (unused here).
- * @returns {object} API for interacting with the registry.
- */
-export async function initialize(config = {}) {
-    const actors = new Map();
-
-    /**
-     * Registers a new actor connection.
-     *
-     * Assigns a random auth key and stores both the connection and key.
-     *
-     * @param {object} conn - The actor connection object (must include `id`).
-     */
-    const registerActor = (conn) => {
-
+    function registerActor(conn) {
         actors.set(conn.id, conn);
-    };
+    }
 
-    /**
-     * Unregisters an actor connection by connection ID.
-     *
-     * @param {string} connId
-     */
-    const unregisterActor = (connId) => {
+    function unregisterActor(connId) {
+        clearTimeout(removalTimers.get(connId));
+        removalTimers.delete(connId);
         actors.delete(connId);
-    };
+    }
 
-    /**
-     * Retrieves the registered actor connection by connection ID.
-     *
-     * @param {string} connId
-     * @returns {object|undefined}
-     */
-    const getActor = (connId) => {
+    function getActor(connId) {
         return actors.get(connId);
-    };
+    }
+
+    function getActorCount() {
+        return actors.size;
+    }
 
     /**
-     * Returns the current number of connected actors.
+     * Keeps a disconnected actor's place. Calls `onExpired` if it does not come
+     * back in time. That should remove the actor.
+     */
+    function holdPlace(conn, seconds, onExpired) {
+        conn.detachSocket();
+        removalTimers.set(conn.id, setTimeout(onExpired, seconds * 1000));
+    }
+
+    /**
+     * Finds the place of a returning actor. Returns null if there is no such
+     * place, or if it belongs to another identity. An actor cannot take the place
+     * of a SuperActor, or the other way round, even with the same identity.
      *
-     * @returns {number}
+     * The place may still have a socket. An actor usually notices a broken
+     * connection before the node does, and should not lose its address because
+     * of that. It has proved that it is the same identity, so the old socket is
+     * closed.
      */
-    const getActorCount = () => actors.size;
+    function resumeActor(connId, urn, isSuperActor) {
+        const conn = actors.get(connId);
+        if (!conn || conn.urn !== urn || conn.isSuperActor !== isSuperActor) {
+            return null;
+        }
 
-    /**
-     * Shuts down the registry and clears all state.
-     */
-    const shutdown = async () => {
+        clearTimeout(removalTimers.get(connId));
+        removalTimers.delete(connId);
+
+        const oldSocket = conn.ws;
+        conn.detachSocket();
+        oldSocket?.close();
+        return conn;
+    }
+
+    async function shutdown() {
+        for (const timer of removalTimers.values()) {
+            clearTimeout(timer);
+        }
+        removalTimers.clear();
         actors.clear();
-        sessions.clear();
-    };
+    }
 
     return {
         registerActor,
         unregisterActor,
         getActor,
         getActorCount,
+        holdPlace,
+        resumeActor,
         shutdown
     };
 }

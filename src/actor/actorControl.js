@@ -1,114 +1,122 @@
 // node/actorControl.js
 import panCore from '../panCore.js';
 import { validate as isUuid } from 'uuid';
-import nodeMessages from '../utils/nodeMessages.js';
 import { createControlMessage, createErrorMessage } from './actorMessages.js';
+import { JoinError } from './groupManager.js';
 import { log } from '../utils/log.js';
+import { getUnixTime } from '../utils/time.js';
+
+// The most characters that a ping can carry, to be returned unchanged.
+const MAX_PING_TEXT = 64;
 
 // --- Message Handlers ---
+
 function handleJoinGroup(conn, msg) {
     const groupManager = panCore.use('groupManager');
-    const connId = conn.id;
-    const {
-        group,
-        message_types
-    } = msg.payload;
+    const { group, message_types: messageTypes } = msg.payload;
+
+    // The actor stays connected after a failed join, whatever the reason.
+    const refuse = (error, message) => {
+        conn.sendControl(createControlMessage('join_group_reply', {
+            status: 'failed',
+            in_reply_to: msg.msg_id,
+            group,
+            error,
+            message
+        }));
+    };
 
     if (!isUuid(group)) {
-        conn.ws.sendToActor(createControlMessage('join_group_reply', {
-            status: 'failed',
-            error: 'invalid_group_id',
-            message: 'Invalid group ID provided',
-            in_reply_to: msg.msg_id
-        }));
-        return;
+        return refuse('invalid_group_id', 'The group ID must be a UUID');
+    }
+    if (!Array.isArray(messageTypes) || !messageTypes.every((type) => isUuid(type))) {
+        return refuse('invalid_message_types', 'message_types must be a list of UUIDs');
     }
 
-    groupManager.joinGroup(connId, group, message_types);
+    try {
+        groupManager.joinGroup(conn.id, group, messageTypes);
+    } catch (error) {
+        if (error instanceof JoinError) {
+            return refuse(error.code, error.message);
+        }
+        throw error;
+    }
 
-    conn.ws.sendToActor(createControlMessage('join_group_reply', {
+    conn.sendControl(createControlMessage('join_group_reply', {
         status: 'ok',
-        group,
-        in_reply_to: msg.msg_id
+        in_reply_to: msg.msg_id,
+        group
     }));
-
-    log.info(`Actor ${connId} joined group ${group}`);
+    log.info(`Actor ${conn.id} joined group ${group}`);
 }
 
 function handleLeaveGroup(conn, msg) {
     const groupManager = panCore.use('groupManager');
-    const connId = conn.id;
     const { group } = msg.payload;
 
-
     if (!isUuid(group)) {
-        conn.ws.sendToActor(createControlMessage('leave_group_reply', {
+        conn.sendControl(createControlMessage('leave_group_reply', {
             status: 'failed',
+            in_reply_to: msg.msg_id,
             error: 'invalid_group_id',
-            message: 'Invalid group ID provided'
+            message: 'The group ID must be a UUID'
         }));
         return;
     }
 
-    groupManager.leaveGroup(connId, group);
+    groupManager.leaveGroup(conn.id, group);
 
-    conn.ws.sendToActor(createControlMessage('leave_group_reply', {
+    conn.sendControl(createControlMessage('leave_group_reply', {
         status: 'ok',
+        in_reply_to: msg.msg_id,
         group
     }));
-
-    log.info(`Actor ${connId} left group ${group}`);
+    log.info(`Actor ${conn.id} left group ${group}`);
 }
 
-
-
+// "Are you there?" The question can be about this node or about another one.
 function handlePing(conn, msg) {
-    const { payload = {} } = msg;
-    const {
-        dest_node_id,
-        msg: pingMessage
-    } = payload;
+    const { ttl, data } = msg.payload;
+    const givenId = msg.payload.node_id ?? conn.nodeId;
+    const forwarder = panCore.use('forwarder');
 
-    // Validate that only dest_node_id and msg are present (and optionally ttl)
-    const allowedKeys = ['dest_node_id', 'msg'];
-    for (const key of Object.keys(payload)) {
-        if (!allowedKeys.includes(key)) {
-            return conn.ws.sendToActor(createControlMessage('ping_response', {
-                error: `invalid field in payload: ${key}`
-            }));
-        }
+    const isValidText = data === undefined || (typeof data === 'string' && data.length <= MAX_PING_TEXT);
+    const isValidTtl = ttl === undefined || (Number.isInteger(ttl) && ttl >= 0 && ttl <= 255);
+    if (!isUuid(givenId) || !isValidText || !isValidTtl) {
+        conn.sendControl(createErrorMessage('invalid_message', {
+            in_reply_to: msg.msg_id,
+            message: `A ping needs a UUID as node_id, a ttl from 0 to 255 and at most ${MAX_PING_TEXT} characters of data`
+        }));
+        return;
     }
 
-    if (!isUuid(dest_node_id)) {
-        return conn.ws.sendToActor(createControlMessage('ping_response', {
-            error: 'dest_node_id must be a valid UUID'
+    // The answer is compared with this, and node IDs are always lower case there.
+    const nodeId = givenId.toLowerCase();
+
+    if (nodeId === conn.nodeId) {
+        conn.sendControl(createControlMessage('ping_response', {
+            in_reply_to: msg.msg_id,
+            node_id: nodeId,
+            time: getUnixTime(),
+            data
+        }));
+    } else if (forwarder.mayPingRemotely(conn.urn)) {
+        forwarder.pingNode(conn, { messageId: msg.msg_id, nodeId, ttl, data });
+    } else {
+        conn.sendControl(createErrorMessage('not_allowed', {
+            in_reply_to: msg.msg_id,
+            message: 'This node does not let you ping other nodes'
         }));
     }
-
-    if (typeof msg.ttl != 'number' || msg.ttl < 0 || msg.ttl > 255) {
-        return conn.ws.sendToActor(createControlMessage('ping_response', {
-            error: 'missing or invalid ttl provided'
-        }));
-    }
-
-    if (typeof pingMessage !== 'string' || pingMessage.length > 64) {
-        return conn.ws.sendToActor(createControlMessage('ping_response', {
-            error: 'msg must be a string of 64 characters or fewer'
-        }));
-    }
-
-    // Valid ping — relay to peer router (via nodeMessages for async decoupling)
-    nodeMessages.emit('outbound:actor_ping', msg);
 }
 
 function handleDisconnect(conn, msg) {
     log.info(`Actor ${conn.id} requested disconnect`);
 
-    // Immediate cleanup
-    cleanActor(conn);
-
-    // Close the socket
-    conn.ws.close(); // triggers `ws.on('close')` but it's now a no-op
+    // It is leaving on purpose, so nothing is kept for it to come back to.
+    const { ws } = conn;
+    cleanupActor(conn);
+    ws.close();
 }
 
 export function cleanupActor(conn) {
@@ -121,7 +129,7 @@ export function cleanupActor(conn) {
 }
 
 export function processControl(conn, msg) {
-    switch(msg.payload.msg_type) {
+    switch (msg.payload?.msg_type) {
         case 'join_group':
             handleJoinGroup(conn, msg);
             break;
@@ -131,11 +139,17 @@ export function processControl(conn, msg) {
         case 'ping_request':
             handlePing(conn, msg);
             break;
+        case 'ping_response':
+            // It has done its work by arriving (see KeepAlive in actorSession.js).
+            break;
         case 'disconnect':
             handleDisconnect(conn, msg);
             break;
         default:
-            conn.ws.sendToActor(createErrorMessage(`unknown actor message type: ${msg.payload.msg_type}`, msg));
+            conn.sendControl(createErrorMessage('unknown_message', {
+                in_reply_to: msg.msg_id,
+                message: 'The node does not know this msg_type'
+            }));
             break;
     } 
 }

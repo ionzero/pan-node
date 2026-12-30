@@ -1,53 +1,196 @@
+// Example configuration for a PAN node.
+//
+// Copy it to config.json5 and start the node in the same directory, or set
+// PAN_CONFIG to the path of your copy.
+//
+// File names are relative to the directory of this file.
 {
-  // Peer WebSocket server settings
-  peer_server: {
-    port: 5874,           // Default peer connection port
-    max_connections: 1000, // Optional: limit for simultaneous peers
+  // Who this node is, to actors and to other nodes. Create an identity with:
+  //   npx create_vouchsafe_id --label my-node \
+  //     --create-unencrypted-identity-file --output node_identity.json
+  // Anyone who can read this file can pretend to be your node.
+  identity: {
+    identity_file: 'node_identity.json',
 
-    identity: {
-      identity_file: 'node_server_identity.json' // Vouchsafe identity file for peer auth
+    // The node writes the number of its last advertisement here. Without this
+    // setting, it is a file next to the identity.
+    // sequence_file: '/var/lib/pan/sequence',
+
+    server_name: 'My PAN node',
+    welcome_message: 'Welcome!'
+  },
+
+  // Encryption of the connections to this node. Without any settings, the node
+  // makes its own certificate each time it starts. That is as safe as one from
+  // a certificate authority, because the node vouches for it with its identity.
+  // Browsers are the exception: they need one from a certificate authority.
+  tls: {
+    enabled: true,            // false: only behind a proxy, or for testing
+
+    // Your own certificate. A renewed one is noticed within a minute, or at
+    // once with SIGHUP.
+    // cert_file: 'fullchain.pem',
+    // key_file: 'privkey.pem',
+
+    // The names under which actors reach this node. Browsers need these.
+    hostnames: [],
+
+    // The certificate of a proxy in front of this node, if it has one.
+    proxy_cert_files: []
+  },
+
+  // The key with which other nodes encrypt messages for this node. A new one is
+  // made regularly, and at once with SIGHUP. In seconds.
+  node_keys: {
+    key_lifetime: 3600,
+    key_grace: 300                  // How long the old key still works
+  },
+
+  // Where actors connect
+  actor_server: {
+    port: 5295,
+
+    connect_timeout: 3,       // Seconds to send the first message
+    auth_timeout: 120,        // Seconds to log in. An app may be asking its user
+    reconnect_timeout: 120,   // Seconds to come back with the same address
+
+    // Whether actors may ping other nodes, and see which node a message did not
+    // get past. That shows how the network is built. true, false, or a list of
+    // the actors that may: ['urn:vouchsafe:...']
+    allow_remote_ping: false,
+
+    // A quiet actor is asked whether it is still there, and dropped if it does
+    // not answer. In seconds of silence.
+    ping_interval: 30,
+    silence_timeout: 90,
+
+    max_connections: 5000,
+    max_pending_connections: 500,   // Connected, but not logged in yet
+
+    // For each actor. An error is a message that is too fast, too large or
+    // not valid.
+    spam_protection: {
+      message_limit: 500,           // Messages allowed in window_seconds
+      window_seconds: 10,
+      disconnect_threshold: 5,      // Errors before the actor is disconnected
+      error_reset_window: 120       // Seconds without an error to start again at 0
+    }
+  },
+
+  group_manager: {
+    max_groups: 10000,              // On this node
+    max_groups_per_actor: 100,
+    max_message_types: 100          // For each actor, in one group
+  },
+
+  // Programs that may configure this node while it runs (see SuperActors.md).
+  // Each has an identity of its own, and the purposes that it is trusted with.
+  // Nothing can change this list while the node runs.
+  superactors: {
+    // { urn: 'urn:vouchsafe:...', purposes: ['pan-node:peers:v1', 'pan-node:admit:v1'] }
+    //   pan-node:peers:v1    which nodes connect to this one, and to which it connects
+    //   pan-node:admit:v1    who may log in, if the node is told to ask (see below)
+    // The node does not listen for SuperActors at all if this is empty.
+    allowed: [],
+
+    // Where they connect. Without this, it is a unix socket next to the identity
+    // file, superactor.sock, which only the user of the node can open.
+    // listen: { socket_file: '/run/pan/superactor.sock' },
+    // listen: { port: 5296 },                    // Only from this machine
+    // listen: { port: 5296, host: '0.0.0.0' },   // From anywhere
+
+    // Which SuperActors on other nodes can talk to those here: 'none', 'peers'
+    // for directly connected nodes, or 'network' for all
+    accept_from_outside: 'none',
+
+    // How far those here can send to the control group. 0: not beyond this node.
+    // 1: also to directly connected nodes
+    control_group_max_ttl: 0,
+
+    answer_timeout: 5         // Seconds to decide about a login
+  },
+
+  // Who may connect as an actor
+  actor_auth_manager: {
+    methods: {
+      local: {
+        type: 'local',
+
+        // true: anyone with a Vouchsafe identity.
+        // false: only identities in trusted_actors_config_file, and those
+        // that they vouch for. It looks like this:
+        //   { trusted_issuers: { 'urn:vouchsafe:...': ['actor-connect'] } }
+        allow_untrusted_actors: true,
+        trusted_actors_config_file: 'trusted_actors.json'
+      }
+
+      // Asks the SuperActors about everyone that the methods before it did not
+      // admit. Add it to the order too: order: ['local', 'ask']
+      // ask: { type: 'superactor' }
+    }
+  },
+
+  // Where other nodes connect
+  peer_server: {
+    port: 5874,
+    max_connections: 1000,
+    max_added_peers: 1000,          // How many nodes SuperActors can add
+    ping_interval: 30,              // As for actors
+    silence_timeout: 90,
+
+    // When the connection to one of the nodes in connect_to is lost, or cannot be
+    // made, the node tries again after this many seconds. The time doubles with
+    // each try, up to the second number.
+    redial_delay_min: 1,
+    redial_delay_max: 60,
+
+    // For each peer. It carries the messages of all its actors. Messages over
+    // the limit are lost, but the peer stays connected.
+    spam_protection: {
+      message_limit: 20000,
+      window_seconds: 10
     },
 
     peering: {
-      trusted_identities: [],
-      outbound_peers: []
+      // Nodes that this one connects to, and stays connected to. The one at the
+      // other end has to have this node in its accept_from:
+      //   { url: 'wss://node.example.org:5874', urn: 'urn:vouchsafe:...' }
+      // It can also have a `credential`, a token that shows the other node why it
+      // should let us in, and `tokens`, the vouches that belong to it.
+      connect_to: [],
+
+      // Nodes that may connect to this one:
+      //   { urn: 'urn:vouchsafe:...' }
+      // A node can be in both lists. Then either one connects, and they keep one
+      // connection.
+      accept_from: [],
+
+      // Whether to ask the SuperActors about any other node that wants to connect
+      ask_superactor: false
     }
   },
 
-  // Client WebSocket server settings
-  client_server: {
-    port: 5295,               // Default client connection port
-    enable_compression: true, // Enable WebSocket compression
+  // Passing messages on to other nodes
+  routing: {
+    max_ttl: 32,                    // The most nodes that a message may cross
 
-    jwt_config: {
-      secret: 'supersecret-client',   // Secret key used to verify client JWTs
-      audience: 'pan-network'         // Expected JWT audience for clients
-    },
+    // When to tell other nodes that a way has changed, in seconds
+    update_delay_min: 5,            // A random time between these two
+    update_delay_max: 30,
+    leave_delay_min: 10,            // The same, after the last actor left a group
+    leave_delay_max: 60,
+    lost_delay: 3600,               // How long a lost peer may take to return
 
-    // Rate limiting (spam) protection
-    spam_protection: {
-      window_seconds: 10,             // Rolling window duration
-      message_limit: 50000,              // Max allowed messages in that window
-      disconnect_threshold: 5,        // Times client can exceed limit before disconnect
-      max_refill_seconds: 10,         // Cap on how fast they can recover burst capacity
-      error_reset_window: 120         // Seconds without a violation to reset the error counter
-    }
+    max_network_groups: 200000,     // On all nodes together
+    seen_message_seconds: 300,      // How long to recognize a repeated message
+    max_seen_messages: 100000,
 
+    notice_wait: 60,                // How long another node may take to report
+                                    // that a message could not be delivered
+    max_pending_notices: 100000
   },
 
-  // Group manager config
-  group_manager: {
-    max_groups: 10000
-  },
-
-  // Client registry settings
-  client_registry: {
-    enable_stats: true,
-    cleanup_interval: 300
-  },
-
-  // Logging configuration
   logging: {
-    log_level: "debug"
+    log_level: 'info'         // error, warn, info, debug, verbose or silly
   }
 }
