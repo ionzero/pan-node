@@ -62,15 +62,17 @@ It contains nothing else. The caller MUST NOT send anything that identifies it.
 ## Step 2: The Node Identifies Itself
 
 ```json
-{ "msg_type": "helo", "helo_token": "<token>" }
+{ "msg_type": "helo", "helo_token": "<token>", "credential": "<token>", "tokens": ["<token>"] }
 ```
+
+Only `helo_token` is required. The other two are for actors, see "Deciding to trust the node".
 
 | Claim             | Required | Description                                                  |
 | ----------------- | -------- | ------------------------------------------------------------ |
 | `purpose`         | yes      | `pan-helo`                                                   |
 | `nonce`           | yes      | The caller's nonce                                           |
 | `node_nonce`      | yes      | A new nonce from the node                                    |
-| `node_id`         | yes      | The node's ID, derived from its URN (see `NodeAdvertisement.md`) |
+| `node_id`         | yes      | The node's ID (see `NodeAdvertisement.md`)                   |
 | `cert_sha256`     | with TLS | List of certificate fingerprints, see below                  |
 | `hostnames`       | no       | Hostnames the operator says this node serves                 |
 | `server_name`     | no       | Name to show to people                                       |
@@ -84,7 +86,7 @@ A **fingerprint** is the SHA-256 hash of the certificate in DER form, as 64 lowe
 
 1. The token is valid and its purpose is `pan-helo`.
 2. `nonce` is the one it sent.
-3. `node_id` matches the ID derived from the issuer's URN.
+3. `node_id` is a valid ID. An actor cannot check more than that, and need not: its node gives it its address anyway. A node checks it against its list, as below.
 4. The link:
 
 | Result         | When                                                                                             |
@@ -102,7 +104,17 @@ A caller that accepts a self-signed certificate MUST check the fingerprint. On a
 Verification shows which node answered. Whether to trust it is a separate decision, as with an SSH host key.
 
 * **For an actor,** the app decides. It is given the full URN, whether the link was verified, and the node's name and message. It may know the URN already, remember it from before, or ask the user.
-* **For a node,** the URN MUST be the one that the operator gave for this address, and the link SHOULD be verified.
+* **For a node,** the node ID MUST be the one that the operator expects at this address, and the URN one of those listed for it. The link SHOULD be verified.
+
+An operator may want to change the identity for actors often. Applications that remember a URN would then have to ask their users each time. So a node MAY send a `credential`, a reusable attestation by the same URN, and `tokens`, the vouches of others for it. Purpose and meaning are up to those who issue and check them. An application can then trust, for example, every node that a certain organization vouches for. The actor library passes them on without checking them.
+
+### Two identities
+
+A node has one Vouchsafe identity for other nodes and SuperActors, and one for actors. They can be the same. If they are different, actors never learn the one for peers from their node.
+
+* Each side sees only the identity for it, in the helo token and as the `aud` of its login token.
+* Both ports use the same certificate. If the node makes its own, the name in it is the URN for actors. Peers check only the fingerprint, which is in the signed helo token.
+* **Anyone who can reach the peer port can ask for the URN there**, because a node identifies itself first. An operator who wants to keep it from actors has to limit who can reach that port.
 
 ---
 
@@ -195,9 +207,9 @@ The node then closes the connection. The reason does not say more, so that it do
 Nodes use the same steps, with these additions.
 
 * Messages are node control packets (type `0x80`), in the binary format.
-* The source node ID in each packet MUST match the ID derived from the sender's URN once that is known.
-* The operator has two lists: the nodes to connect to, and the nodes that may connect. Being in one does not mean being in the other.
-* A node is admitted if its own URN is on the second list. The node does not evaluate a `credential` itself, because an agreement with one operator is not an agreement with everyone that operator vouches for. It can pass the credential on to a SuperActor, which decides (see `SuperActors.md`).
+* The dialing node says which node it is with the source node ID of its packets. It MUST NOT change during the connection.
+* The operator has one list of known nodes. Each entry has a node ID and the URNs that this node may have. Two settings name those that we connect to, and those that may connect to us. One does not include the other.
+* A node is admitted if it is one of those that may connect, and its URN is one of those in its entry. One that says to be a known node, but has another URN, is always refused. The node does not evaluate a `credential` itself, because an agreement with one operator is not an agreement with everyone that operator vouches for. It can pass the credential on to a SuperActor, which decides (see `SuperActors.md`).
 * A node MUST NOT record anything about a peer, or change anything about an existing peer, until step 4 has succeeded.
 
 ### Agreeing on routing

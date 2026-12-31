@@ -7,12 +7,15 @@
 import { randomUUID } from 'node:crypto';
 import { NULL_ID, PAN_ENCODING_BINARY, decodePacket } from '@ionzero/pan-util';
 import groupManager from '../../actor/groupManager.js';
+import { DEFAULTS } from '../../defaults.js';
 import { DirectPeers } from './directPeers.js';
 import { FloodGroups } from './floodGroups.js';
 import { Forwarder } from '../../routing/Forwarder.js';
 import { PendingReplies } from '../../routing/PendingReplies.js';
+import { RouteQueue } from '../../routing/RouteQueue.js';
 import { RoutingHost } from '../../routing/RoutingHost.js';
 import { SeenMessages } from '../../routing/SeenMessages.js';
+import { QueueBudget } from '../../utils/QueueBudget.js';
 import { initializeLogger } from '../../utils/log.js';
 
 // Lost packets are normal in these tests, and the node logs each one.
@@ -55,7 +58,7 @@ export class TestMesh {
             createNodePlugin: options.createNodePlugin ?? ((host) => new NodePlugin(host)),
             createGroupPlugin: options.createGroupPlugin ?? ((host) => new GroupPlugin(host))
         });
-        const groups = await groupManager.initialize({}, {
+        const groups = await groupManager.initialize(DEFAULTS.group_manager, {
             onInterestStarted: (groupId) => routing.localInterestStarted(groupId),
             onInterestEnded: (groupId) => routing.localInterestEnded(groupId)
         });
@@ -64,6 +67,11 @@ export class TestMesh {
             routing,
             actorRegistry: { getActor: (connId) => actors.get(connId) },
             groupManager: groups,
+            routeQueue: new RouteQueue({
+                limits: { restart_window: 10, max_waiting_bytes: 1000000, ...options.limits },
+                budget: new QueueBudget(DEFAULTS.queues),
+                ...options.routeQueueClock
+            }),
             sealer: options.sealer ?? new OpenSealer(),
             seenMessages: new SeenMessages({ keepSeconds: 300, maxCount: options.maxSeen ?? 1000 }),
             maxTtl: options.maxTtl ?? 32,
@@ -96,6 +104,7 @@ export class TestMesh {
     disconnect(link) {
         for (const end of [link, link.otherEnd]) {
             end.isConnected = false;
+            end.isEnded = true;
             // The other end of a link belongs to the node that this end leads to.
             end.otherEnd.remoteNode.routing.peerDisconnected(end);
         }
@@ -107,7 +116,8 @@ export class TestMesh {
             remoteNodeId: remoteNode.nodeId,
             isConnected: true,
             isOpen: () => link.isConnected,
-            send: (bytes) => this.#queue.push({ link, bytes })
+            send: (bytes) => this.#queue.push({ link, bytes }),
+            sendUrgent: (bytes) => link.send(bytes)
         };
         return link;
     }
@@ -121,11 +131,12 @@ export class TestMesh {
             errors: [],
             notices: [],
             isConnected: true,
-            send: (packet) => {
+            send: (packet, onDropped) => {
                 if (actor.isConnected) {
                     actor.received.push(packet);
+                } else {
+                    onDropped?.('no_actor');
                 }
-                return actor.isConnected;
             },
             sendControl: ({ payload }) => {
                 if (payload.msg_type === 'error') {

@@ -46,23 +46,20 @@ export class TaggedInterest extends GroupRoutingPlugin {
     /**
      * @param {object} host - See RoutingPlugin.js.
      * @param {object} [options]
-     * @param {object} [options.settings]
+     * @param {object} [options.settings] - Looked up each time, so they can change.
      * @param {object} [options.timers] - For tests that cannot wait an hour.
      * @param {() => number} [options.now] - The same.
      */
-    constructor(host, { settings, timers = globalThis, now = () => performance.now() } = {}) {
+    constructor(host, { settings = DEFAULT_SETTINGS, timers = globalThis, now = () => performance.now() } = {}) {
         super(host);
-        const allSettings = { ...DEFAULT_SETTINGS, ...settings };
-        const { leaveDelayMin, leaveDelayMax, updateDelayMin, updateDelayMax } = allSettings;
-
         this.shared = {
             peers: this.#peers,
             endedTags: new RecentKeys(ENDED_TAGS),
             newTags: new RecentKeys(NEW_TAGS),
             now,
-            settings: allSettings,
-            getLeaveDelay: () => randomBetween(leaveDelayMin, leaveDelayMax),
-            getUpdateDelay: () => randomBetween(updateDelayMin, updateDelayMax),
+            settings,
+            getLeaveDelay: () => randomBetween(settings.leaveDelayMin, settings.leaveDelayMax),
+            getUpdateDelay: () => randomBetween(settings.updateDelayMin, settings.updateDelayMax),
             timers,
             tell: (peer, news) => this.#tell(peer, news),
             onTimer: (group) => this.#forgetIfUseless(group)

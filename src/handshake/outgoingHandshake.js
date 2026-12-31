@@ -12,8 +12,9 @@ import { log, log_scrub } from '../utils/log.js';
 export class OutgoingHandshake {
     /**
      * @param {object} options
-     * @param {object} options.identity - This node (see nodeIdentity.js).
-     * @param {string} options.expectedUrn - The peer that the operator approved.
+     * @param {object} options.identity - What this node logs in with.
+     * @param {object} options.expected - The peer that the operator approved: its
+     *   `nodeId`, and the `urns` that it may have.
      * @param {object|null} options.link - What is known about the connection:
      *   the argument for isLinkVerified(). Null without TLS.
      * @param {object} options.routing - The routing protocols of this node.
@@ -51,7 +52,7 @@ export class OutgoingHandshake {
             } else if (this.state === 'waiting_for_result' && type === 'auth.ok') {
                 clearTimeout(this.timer);
                 this.state = 'done';
-                this.options.onLogin(this.options.expectedUrn, message);
+                this.options.onLogin(this.peerUrn, message);
             } else if (this.state === 'waiting_for_result' && type === 'auth.failed') {
                 this.abort(`it refused our login: ${log_scrub(message.reason)}`);
             } else {
@@ -71,12 +72,16 @@ export class OutgoingHandshake {
     async logIn(message) {
         // Changed before the first `await`, so that a second helo is refused.
         this.state = 'sending_login';
-        const { identity, expectedUrn, link, routing, credential, tokens, send } = this.options;
+        const { identity, expected, link, routing, credential, tokens, send } = this.options;
 
         const peer = await verifyHeloToken(message.helo_token, this.nonce);
-        if (peer.urn !== expectedUrn) {
-            return this.abort(`it is ${peer.urn}, and not ${expectedUrn}`);
+        if (peer.nodeId !== expected.nodeId) {
+            return this.abort(`it is node ${peer.nodeId}`);
         }
+        if (!expected.urns.includes(peer.urn)) {
+            return this.abort(`it has the URN ${peer.urn}, which is not one of those in the list of peers`);
+        }
+        this.peerUrn = peer.urn;
 
         // Without TLS there is nothing to check, and the operator chose that by
         // writing ws:// in the configuration. With TLS, a certificate that the
@@ -98,7 +103,7 @@ export class OutgoingHandshake {
         if (this.state === 'closed') {
             return;
         }
-        log.warn(`[handshake] Cannot connect to peer ${this.options.expectedUrn}: ${problem}`);
+        log.warn(`[handshake] Cannot connect to peer ${this.options.expected.nodeId}: ${problem}`);
         this.stop();
         this.options.close();
     }

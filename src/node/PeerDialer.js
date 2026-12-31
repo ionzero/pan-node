@@ -4,9 +4,10 @@
 // connection, it tries again and again, and never gives up: the operator wants
 // this connection, and the other node may be back at any time.
 //
-// The time between tries doubles each time, up to a limit. It is also partly
-// random, so that the peers of a node that restarts do not all come back at the
-// same moment.
+// At first it tries often, because the peer may only be restarting, and messages
+// wait for it during that time (see RouteQueue.js). After that, the time between
+// tries doubles each time, up to a limit. It is also partly random, so that the
+// peers of a node that restarts do not all come back at the same moment.
 
 // A connection that lasted this long was a good one. The next try then comes
 // soon again. Without this, a peer that accepts us and closes the connection
@@ -14,7 +15,8 @@
 const STABLE_MS = 60 * 1000;
 
 export class PeerDialer {
-    #failures = 0;
+    #failures = 0;                      // Not counting those in the restart window
+    #lostAt = performance.now();        // When we last had a good connection
     #timer = null;
     #socket = null;
     #isStopped = false;
@@ -24,8 +26,12 @@ export class PeerDialer {
      * @param {() => WebSocket} options.dial - Starts one connection.
      * @param {() => boolean} options.isConnected - Whether there is a connection
      *   to this peer already. The peer may have dialed us.
+     *
+     *   The rest are looked up each time, so they can change:
      * @param {number} options.minDelay - In milliseconds.
      * @param {number} options.maxDelay
+     * @param {number} options.restartWindow - How long to try often. Also in
+     *   milliseconds.
      */
     constructor(options) {
         this.options = options;
@@ -35,11 +41,14 @@ export class PeerDialer {
         this.#try();
     }
 
+    /** Stops trying. A connection that exists by now stays open. */
     stop() {
         this.#isStopped = true;
         clearTimeout(this.#timer);
-        // terminate() also ends a connection that is still being made.
-        this.#socket?.terminate();
+        if (!this.options.isConnected()) {
+            // This also ends a connection that is still being made.
+            this.#socket?.terminate();
+        }
     }
 
     #try() {
@@ -47,6 +56,7 @@ export class PeerDialer {
         // connection can stay, so there is no point in making a second one.
         if (this.options.isConnected()) {
             this.#failures = 0;
+            this.#lostAt = performance.now();
             this.#tryLater();
             return;
         }
@@ -56,8 +66,13 @@ export class PeerDialer {
 
         // This always comes in the end, also if the connection was never made.
         this.#socket.on('close', () => {
-            const wasStable = performance.now() - startedAt >= STABLE_MS;
-            this.#failures = wasStable ? 0 : this.#failures + 1;
+            const now = performance.now();
+            if (now - startedAt >= STABLE_MS) {
+                this.#failures = 0;
+                this.#lostAt = now;
+            } else if (now - this.#lostAt >= this.options.restartWindow) {
+                this.#failures++;
+            }
             this.#tryLater();
         });
     }

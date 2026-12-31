@@ -21,7 +21,7 @@ import { IncomingHandshake } from '../handshake/incomingHandshake.js';
 import { MessageLimits } from '../utils/messageLimits.js';
 import { log } from '../utils/log.js';
 import ActorConnection from './ActorConnection.js';
-import { createControlMessage, createErrorMessage, encodeForActor } from './actorMessages.js';
+import { createControlMessage, createErrorMessage, encodeForStranger } from './actorMessages.js';
 import { findViolation } from './violations.js';
 
 // The first byte of a packet tells its format.
@@ -38,6 +38,7 @@ export class ActorSession {
      */
     constructor(ws, config, onClose) {
         this.ws = ws;
+        this.config = config;
         this.limits = new MessageLimits(config.spam_protection);
         // The actor, once it has logged in.
         this.conn = null;
@@ -45,8 +46,8 @@ export class ActorSession {
         this.encoding = null;
 
         this.keepAlive = new KeepAlive({
-            pingInterval: config.ping_interval * 1000,
-            timeout: config.silence_timeout * 1000,
+            get pingInterval() { return config.ping_interval * 1000; },
+            get timeout() { return config.silence_timeout * 1000; },
             sendPing: () => this.sendControl(createControlMessage('ping_request')),
             onSilent: () => {
                 log.info(`[actor] ${this.name} does not answer any more`);
@@ -56,7 +57,8 @@ export class ActorSession {
         });
 
         this.handshake = new IncomingHandshake({
-            identity: panCore.use('identity'),
+            node: panCore.use('identity'),
+            identity: this.ownIdentity,
             certificate: panCore.use('certificate'),
             loginPurpose: this.loginPurpose,
             heloTimeout: config.connect_timeout,
@@ -64,7 +66,10 @@ export class ActorSession {
             send: (msgType, content) => this.sendControl(createControlMessage(msgType, content)),
             close: () => ws.close(),
             isAdmitted: (urn, login) => this.isAdmitted(urn, login),
-            onLogin: (urn, login) => this.startActor(urn, login)
+            onLogin: (urn, login) => this.startActor(urn, login),
+            // Only now, because auth.ok has to come before anything that was kept
+            // for this actor.
+            onDone: () => this.conn.attachSocket(ws, this.encoding)
         });
 
         ws.on('message', (data) => this.handleData(data));
@@ -86,6 +91,11 @@ export class ActorSession {
 
     get isSuperActor() {
         return false;
+    }
+
+    /** What the node proves itself with on this side. */
+    get ownIdentity() {
+        return panCore.use('identity').actorSide;
     }
 
     get loginPurpose() {
@@ -204,11 +214,16 @@ export class ActorSession {
         const resumed = conn !== null;
 
         if (!resumed) {
-            conn = new ActorConnection({ nodeId: panCore.getNodeId(), urn, isSuperActor: this.isSuperActor });
+            conn = new ActorConnection({
+                nodeId: panCore.getNodeId(),
+                urn,
+                isSuperActor: this.isSuperActor,
+                limits: this.config,
+                budget: panCore.use('queueBudget')
+            });
             actorRegistry.registerActor(conn);
         }
 
-        conn.attachSocket(this.ws, this.encoding);
         this.conn = conn;
         this.keepAlive.start();
         log.info(`[actor] ${this.name} ${resumed ? 'is back' : 'logged in'}`);
@@ -227,11 +242,12 @@ export class ActorSession {
     }
 
     sendControl(message) {
-        this.ws.send(encodeForActor(message, {
-            nodeId: panCore.getNodeId(),
-            connId: this.conn?.id,
-            // JSON for someone whose first message made no sense.
-            encoding: this.encoding ?? PAN_ENCODING_JSON
-        }));
+        if (this.conn?.ws === this.ws) {
+            this.conn.sendControl(message);
+            return;
+        }
+        // JSON for someone whose first message made no sense.
+        const encoding = this.encoding ?? PAN_ENCODING_JSON;
+        this.ws.send(encodeForStranger(message, panCore.getNodeId(), encoding));
     }
 }

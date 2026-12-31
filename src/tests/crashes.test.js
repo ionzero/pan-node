@@ -1,11 +1,13 @@
 // Nothing that a stranger sends may stop the node.
 
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { randomBytes } from 'node:crypto';
 import net from 'node:net';
 import WebSocket from 'ws';
 import { TestNode, makeConfig, findFreePort } from './helpers/testNode.js';
 import { TestActor } from './helpers/testActor.js';
+import { dial } from './helpers/testPeers.js';
 
 // Opens a WebSocket by hand, sends raw bytes over it, and waits until the node
 // closes the connection. The `ws` library cannot send a broken frame.
@@ -105,9 +107,9 @@ describe('Unreachable peers', function() {
     it('starts and keeps running when an outbound peer cannot be reached', async () => {
         const config = await makeConfig();
         const unusedPort = await findFreePort();
-        config.peer_server.peering = { connect_to: [{ url: `ws://localhost:${unusedPort}`, urn: 'urn:vouchsafe:nobody' }] };
-
-        const node = await new TestNode(config).start();
+        const node = new TestNode(config);
+        dial(node, { nodeId: randomUUID(), urn: 'urn:vouchsafe:nobody' }, `ws://localhost:${unusedPort}`);
+        await node.start();
         try {
             const actor = await new TestActor().login(node.actorUrl);
             actor.close();

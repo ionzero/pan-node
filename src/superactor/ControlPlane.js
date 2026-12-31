@@ -35,7 +35,7 @@ export class ControlPlane {
 
     /**
      * @param {object} options
-     * @param {object} options.identity - This node.
+     * @param {object} options.identity - What this node signs its messages with.
      * @param {SuperActorAccess} options.access
      */
     constructor({ identity, access }) {

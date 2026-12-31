@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createAttestation, createVouchsafeIdentity } from 'vouchsafe';
-import { nodeIdForUrn } from '@ionzero/pan-util';
+import { NULL_ID } from '@ionzero/pan-util';
+import { DEFAULTS } from '../defaults.js';
 import { Advertisements } from '../advertisement/Advertisements.js';
 import { NodeKeys, SUITE } from '../advertisement/NodeKeys.js';
 import { SequenceNumbers } from '../advertisement/SequenceNumbers.js';
@@ -20,7 +21,7 @@ describe('Advertisements', () => {
 
     async function makeIdentity(label) {
         const { urn, keypair } = await createVouchsafeIdentity(label);
-        return { urn, keypair, nodeId: nodeIdForUrn(urn) };
+        return { nodeId: randomUUID(), peerSide: { urn, keypair } };
     }
 
     before(async () => {
@@ -41,7 +42,7 @@ describe('Advertisements', () => {
 
     async function create(who, config) {
         const file = path.join(directory, `${who.nodeId}.sequence`);
-        const advertisements = await Advertisements.create(who, file, config);
+        const advertisements = await Advertisements.create(who, file, { ...DEFAULTS.node_keys, ...config });
         created.push(advertisements);
         return advertisements;
     }
@@ -50,18 +51,18 @@ describe('Advertisements', () => {
         const key = { id: randomUUID(), public: 'abc' };
 
         it('say who the node is and which key it has', async () => {
-            const token = await createAdvertisementToken(identity, 7, key);
+            const token = await createAdvertisementToken(identity.nodeId, identity.peerSide, 7, key);
             assert.deepEqual(await readAdvertisementToken(token), {
                 token,
                 nodeId: identity.nodeId,
-                urn: identity.urn,
+                urn: identity.peerSide.urn,
                 sequence: 7,
                 keys: [{ suite: SUITE, key_id: key.id, public: 'abc' }]
             });
         });
 
         it('do not depend on the clock', async () => {
-            const token = await createAdvertisementToken(identity, 7, key);
+            const token = await createAdvertisementToken(identity.nodeId, identity.peerSide, 7, key);
             const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
             assert.equal(typeof claims.nbf === 'number', false);
             assert.equal('exp' in claims, false);
@@ -69,7 +70,7 @@ describe('Advertisements', () => {
 
         // Signed correctly, by someone who claims something wrong.
         async function sign(changes) {
-            return createAttestation(identity.urn, identity.keypair, {
+            return createAttestation(identity.peerSide.urn, identity.peerSide.keypair, {
                 purpose: 'pan-node-advertisement',
                 adv_version: 1,
                 node_id: identity.nodeId,
@@ -80,7 +81,8 @@ describe('Advertisements', () => {
         }
 
         const badClaims = {
-            'the ID of another node': [() => ({ node_id: other.nodeId }), /does not belong/],
+            'no valid node ID': [() => ({ node_id: 'node-1' }), /no valid node ID/],
+            'the ID that stands for nobody': [() => ({ node_id: NULL_ID }), /no valid node ID/],
             'another purpose': [() => ({ purpose: 'pan-helo' }), /not a node advertisement/],
             'no sequence': [() => ({ sequence: undefined }), /sequence/],
             'a sequence that is not a whole number': [() => ({ sequence: 1.5 }), /sequence/],
@@ -122,7 +124,7 @@ describe('Advertisements', () => {
 
         it('cannot replace the own one', async () => {
             const mine = await create(identity);
-            const forged = await createAdvertisementToken(identity, Number.MAX_SAFE_INTEGER, mine.keys.current);
+            const forged = await createAdvertisementToken(identity.nodeId, identity.peerSide, Number.MAX_SAFE_INTEGER, mine.keys.current);
             assert.equal(await mine.add(forged), null);
             assert.equal(mine.get(identity.nodeId), mine.own);
         });
@@ -135,6 +137,57 @@ describe('Advertisements', () => {
             assert.equal(await mine.add(third.own.token), null);
             await theirs.replaceKey();
             assert.notEqual(await mine.add(theirs.own.token), null);
+        });
+    });
+
+    describe('of other nodes that we may not believe', () => {
+        let mine;
+        let impostor;
+
+        beforeEach(async () => {
+            mine = await create(identity, { max_known_nodes: 2 });
+            // Has the ID of the other node, but not its URN.
+            impostor = { nodeId: other.nodeId, peerSide: (await makeIdentity('impostor')).peerSide };
+            mine.mayBelieve = (nodeId, urn) => nodeId !== other.nodeId || urn === other.peerSide.urn;
+        });
+
+        const sign = (who, sequence) => (
+            createAdvertisementToken(who.nodeId, who.peerSide, sequence, { id: randomUUID(), public: 'abc' })
+        );
+
+        it('are kept, but do not count', async () => {
+            assert.equal(await mine.add(await sign(impostor, 5)), null);
+            assert.equal(mine.get(other.nodeId), null);
+            assert.equal(mine.has(other.nodeId), true);
+            // The operator changes the list.
+            mine.mayBelieve = () => true;
+            assert.equal(mine.get(other.nodeId).urn, impostor.peerSide.urn);
+        });
+
+        it('never replace one that we believe, and are replaced by it, whatever their number', async () => {
+            await mine.add(await sign(impostor, 900));
+            assert.equal((await mine.add(await sign(other, 5))).sequence, 5);
+            assert.equal(await mine.add(await sign(impostor, 999)), null);
+            assert.equal(mine.get(other.nodeId).urn, other.peerSide.urn);
+        });
+
+        it('make room for those that we believe', async () => {
+            mine.mayBelieve = (nodeId) => nodeId !== other.nodeId;
+            const [third, fourth] = [await makeIdentity('third'), await makeIdentity('fourth')];
+            await mine.add(await sign(other, 1));
+            await mine.add(await sign(third, 1));
+            assert.notEqual(await mine.add(await sign(fourth, 1)), null);
+            assert.equal(mine.has(other.nodeId), false);
+            assert.notEqual(mine.get(third.nodeId), null);
+        });
+
+        it('are otherwise taken at face value, and the newest one counts', async () => {
+            mine.mayBelieve = () => true;
+            await mine.add(await sign(other, 5));
+            await mine.add(await sign(impostor, 6));
+            assert.equal(mine.get(other.nodeId).urn, impostor.peerSide.urn);
+            // Two nodes with one ID must not replace each other without end.
+            assert.equal(await mine.add(await sign(other, 5)), null);
         });
     });
 
@@ -178,7 +231,7 @@ describe('Advertisements', () => {
 
     describe('keys', () => {
         it('are kept for a while after they were replaced', async () => {
-            const keys = new NodeKeys(30);
+            const keys = new NodeKeys({ key_grace: 0.03 });
             const old = keys.current;
             keys.replace();
             assert.notEqual(keys.current.id, old.id);
@@ -189,7 +242,7 @@ describe('Advertisements', () => {
         });
 
         it('are 32 bytes, as base64url', () => {
-            const keys = new NodeKeys(0);
+            const keys = new NodeKeys({ key_grace: 0 });
             assert.equal(Buffer.from(keys.current.public, 'base64url').length, 32);
         });
 

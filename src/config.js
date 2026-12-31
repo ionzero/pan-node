@@ -1,6 +1,12 @@
 // config.js
 //
-// Finds, reads and checks the node's configuration file.
+// Finds, reads and checks the configuration of the node. It consists of three
+// files:
+//
+//   config.json5   the node itself
+//   actors.json5   who may log in as an actor. It ends up in config.actors
+//   peers.json5    which nodes there are, and which of them we connect with. It
+//                  ends up in config.peers
 //
 // A mistake in the configuration should stop the node at startup, with a
 // message that says what to fix. Without these checks, a misspelled section
@@ -9,22 +15,25 @@
 import fs from 'fs';
 import path from 'path';
 import JSON5 from 'json5';
-import { checkConfig } from './configChecks.js';
+import { checkConfig, checkSectionNames } from './configChecks.js';
+import { DEFAULTS, isPlainObject, withDefaults } from './defaults.js';
 
 const DEFAULT_CONFIG_FILE = 'config.json5';
 
 /**
- * Settings that hold a file name or a list of them, given as a list of keys to follow from the top of
- * the configuration.
+ * Settings that hold a file name or a list of them, given as a list of keys to
+ * follow from the top of the configuration.
  */
 const FILE_SETTINGS = [
-    ['identity', 'identity_file'],
+    ['actors_file'],
+    ['peers_file'],
+    ['identity', 'peer_identity_file'],
+    ['identity', 'actor_identity_file'],
     ['identity', 'sequence_file'],
     ['tls', 'cert_file'],
     ['tls', 'key_file'],
     ['tls', 'proxy_cert_files'],
-    ['superactors', 'listen', 'socket_file'],
-    ['actor_auth_manager', 'methods', 'local', 'trusted_actors_config_file']
+    ['superactors', 'listen', 'socket_file']
 ];
 
 /** Thrown when the node cannot start with the configuration it was given. */
@@ -57,28 +66,59 @@ export function loadConfig() {
 }
 
 /**
- * Checks a configuration, and returns a copy in which every file name is an
- * absolute path.
+ * Checks a configuration. Returns a copy with the contents of the other two files,
+ * with the defaults, and with every file name as an absolute path.
  *
  * File names in a configuration are relative to `baseDirectory`, which is the
  * directory of the configuration file. The node therefore finds the same files
  * whatever directory it is started from.
  */
 export function prepareConfig(config, baseDirectory, source = 'the given settings') {
-    if (typeof config !== 'object' || config === null) {
+    if (!isPlainObject(config)) {
         throw new ConfigError(['It must be an object'], source);
     }
 
-    const prepared = structuredClone(config);
+    const given = structuredClone(config);
     for (const keys of FILE_SETTINGS) {
-        resolveFileSetting(prepared, keys, baseDirectory);
+        resolveFileSetting(given, keys, baseDirectory);
     }
 
-    const problems = checkConfig(prepared);
+    const problems = [];
+    checkSectionNames(given, problems);
+    // An operator who forgets this one has to hear about it, because the node
+    // would turn every actor away.
+    if (given.actors_file === undefined) {
+        problems.push('actors_file is missing. It says who may log in. src/actors.json5.example is a starting point');
+    }
+    given.actors = readOtherFile(given, 'actors_file', problems);
+    given.peers = readOtherFile(given, 'peers_file', problems);
+
+    const prepared = withDefaults(DEFAULTS, given);
+    checkConfig(prepared, problems);
     if (problems.length > 0) {
         throw new ConfigError(problems, source);
     }
     return prepared;
+}
+
+/** Returns the content of the file that a setting names, if there is one. */
+function readOtherFile(config, settingName, problems) {
+    const file = config[settingName];
+    // Reading a number would wait for an open file with that number. The check of
+    // the section names reports everything that is not text.
+    if (typeof file !== 'string') {
+        return undefined;
+    }
+    try {
+        const content = JSON5.parse(fs.readFileSync(file, 'utf-8'));
+        if (isPlainObject(content)) {
+            return content;
+        }
+        problems.push(`${settingName}: ${file} must hold an object`);
+    } catch (error) {
+        problems.push(`${settingName}: cannot read ${file} (${error.message})`);
+    }
+    return undefined;
 }
 
 function resolveFileSetting(config, keys, baseDirectory) {

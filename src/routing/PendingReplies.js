@@ -10,14 +10,13 @@ export class PendingReplies {
     #pending = new Map();
 
     /**
-     * @param {object} options
-     * @param {number} options.keepSeconds - A later reply is ignored.
-     * @param {number} options.maxCount - Above this, the oldest are forgotten
+     * @param {object} limits - Looked up each time, so they can change.
+     * @param {number} limits.keepSeconds - A later reply is ignored.
+     * @param {number} limits.maxCount - Above this, the oldest are forgotten
      *   early.
      */
-    constructor({ keepSeconds, maxCount }) {
-        this.keepMs = keepSeconds * 1000;
-        this.maxCount = maxCount;
+    constructor(limits) {
+        this.limits = limits;
     }
 
     get size() {
@@ -52,9 +51,10 @@ export class PendingReplies {
     }
 
     #forgetOld(now) {
+        const { keepSeconds, maxCount } = this.limits;
         for (const [messageId, { addedAt }] of this.#pending) {
-            const isExpired = now - addedAt > this.keepMs;
-            const isFull = this.#pending.size >= this.maxCount;
+            const isExpired = now - addedAt > keepSeconds * 1000;
+            const isFull = this.#pending.size >= maxCount;
             if (!isExpired && !isFull) {
                 return;
             }

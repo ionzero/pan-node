@@ -17,13 +17,12 @@ The `src/node` layer handles peer connectivity and cross-node message relay for 
 
 - `nodeServer.js`
   - Hosts the peer WebSocket server and opens outbound connections.
-  - Two lists in the configuration: `connect_to`, and `accept_from` for those that may connect to us.
 - `PeerList.js`
-  - Whom the node accepts and whom it dials: from the configuration, and from SuperActors.
+  - The nodes that this one knows, from the configuration and from SuperActors: which URNs belong to a node ID, whom we accept, dial and believe.
 - `peerSession.js`
   - One connection, from opening to closing: limits, handshake, and passing on packets.
 - `PeerDialer.js`
-  - Keeps trying to connect to one peer from the configuration.
+  - Keeps trying to connect to one peer in `connect_to`.
 - `peerRegistry.js`
   - Connected peers by node ID. Keeps one link when two nodes dial each other.
 
@@ -48,6 +47,8 @@ The `src/node` layer handles peer connectivity and cross-node message relay for 
   - Recognizes group messages that arrive a second time.
 - `FailureNotices.js`
   - Tells the sender of a message that it could not be delivered, if the sender asked.
+- `RouteQueue.js`
+  - Direct messages that wait a few seconds, because their route has just been lost.
 - `RemotePings.js`
   - Pings nodes that are not neighbors, for actors that may do that.
 - `PendingReplies.js`
@@ -55,6 +56,10 @@ The `src/node` layer handles peer connectivity and cross-node message relay for 
 - `plugins/`
   - `neighborTables/` finds the way to other nodes, as in `NodeRouting.md`.
   - `taggedInterest/` finds out who wants a group, as in `GroupRouting.md`.
+
+`../utils/SendQueue.js` holds what waits for one slow actor or peer. "Messages That Wait" in `Routing.md` explains all the queues.
+
+Settings can change while the node runs. `../LiveConfig.js` changes them, and `../defaults.js` explains how the other parts have to use them.
 
 `../superactor` lets SuperActors configure the node, as in `SuperActors.md` and `NodeCommands.md`. Start with `ControlPlane.js`.
 

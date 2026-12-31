@@ -90,6 +90,14 @@ export class ActorListener {
         await startListening(this.webServer, address);
     }
 
+    /** Closes the connections for which `isWanted(session)` is true. */
+    disconnect(isWanted) {
+        for (const session of [...this.#sessions].filter(isWanted)) {
+            log.info(`[${this.name}] Disconnecting ${session.name}: the configuration has changed`);
+            session.ws.close();
+        }
+    }
+
     async shutdown() {
         this.#isShuttingDown = true;
         for (const session of this.#sessions) {

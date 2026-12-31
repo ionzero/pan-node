@@ -5,12 +5,6 @@
  * each of them wants. Actors on other nodes are not known here.
  */
 
-const DEFAULT_CONFIG = {
-    max_groups: 10000,              // Different groups on this node
-    max_groups_per_actor: 100,
-    max_message_types: 100          // Per actor, in one group
-};
-
 /**
  * Thrown when an actor may not join. `code` is one of the errors for
  * join_group_reply in ControlMessages.md.
@@ -24,15 +18,13 @@ export class JoinError extends Error {
 }
 
 /**
- * @param {object} [userConfig]
+ * @param {object} config - The section `group_manager`.
  * @param {object} [listeners] - Told when this node as a whole starts or stops
  *   wanting messages from a group. Actors that only send do not count.
  * @param {(groupId: string) => void} [listeners.onInterestStarted]
  * @param {(groupId: string) => void} [listeners.onInterestEnded]
  */
-export async function initialize(userConfig = {}, listeners = {}) {
-    const config = { ...DEFAULT_CONFIG, ...userConfig };
-
+export async function initialize(config, listeners = {}) {
     // The same memberships, stored twice, so that both questions are quick:
     // "who gets this message?" for every message, and "what was this actor in?"
     // when it leaves.

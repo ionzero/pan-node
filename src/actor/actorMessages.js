@@ -19,20 +19,25 @@ export function createErrorMessage(error_type, details) {
 }
 
 /**
- * Addresses a control message and returns the bytes to send.
+ * Turns a control message into a packet for one actor. It still needs a `version`,
+ * the packet format.
  *
  * @param {object} message - From one of the functions above.
  * @param {object} actor
  * @param {string} actor.nodeId - This node.
- * @param {string} [actor.connId] - It has no address until it logs in.
- * @param {object} actor.encoding - The packet format that it uses.
+ * @param {string} actor.connId
  */
-export function encodeForActor(message, { nodeId, connId = NULL_ID, encoding }) {
-    return encodePacket({
+export function addressToActor(message, { nodeId, connId }) {
+    return {
         ...message,
-        version: encoding,
         ttl: 1,
         from: { node_id: nodeId, conn_id: NULL_ID },
         to: { node_id: nodeId, conn_id: connId }
-    });
+    };
+}
+
+/** Returns the bytes of a control message for an actor that has not logged in. */
+export function encodeForStranger(message, nodeId, encoding) {
+    const packet = addressToActor(message, { nodeId, connId: NULL_ID });
+    return encodePacket({ ...packet, version: encoding });
 }

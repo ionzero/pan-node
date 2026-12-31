@@ -31,6 +31,9 @@ export class RoutingHost {
      */
     constructor({ nodeId, createNodePlugin, createGroupPlugin }) {
         this.nodeId = nodeId;
+        // The forwarder sets these. See routesLost() in RoutingPlugin.js.
+        this.onRoutesLost = () => {};
+        this.onRoutesChanged = () => {};
         this.nodePlugin = this.#createPlugin(createNodePlugin);
         this.groupPlugin = this.#createPlugin(createGroupPlugin);
         this.plugins = [this.nodePlugin, this.groupPlugin];
@@ -39,7 +42,8 @@ export class RoutingHost {
     #createPlugin(create) {
         const plugin = create({
             nodeId: this.nodeId,
-            sendRoutingMessage: (link, bytes) => this.#send(link, plugin.protocolId, bytes)
+            sendRoutingMessage: (link, bytes) => this.#send(link, plugin.protocolId, bytes),
+            routesLost: (nodeIds) => this.onRoutesLost(nodeIds)
         });
         return plugin;
     }
@@ -77,13 +81,15 @@ export class RoutingHost {
 
     /* ---- Questions from the core ---- */
 
-    /** Returns an open link that leads to the node, but not `except`, or null. */
+    /** Returns a link that leads to the node, but not `except`, or null. */
     connectionForNode(nodeId, except) {
         const link = this.#ask(this.nodePlugin, 'connectionForNode', nodeId, except) ?? null;
 
         // A packet that goes back where it came from would go round in circles.
         // So the core does not rely on the plugin for that.
-        const isUsable = link !== null && link !== except && link.isOpen();
+        // One that is closing is still good. Packets wait there until it is gone,
+        // and then take another way.
+        const isUsable = link !== null && link !== except && !link.isEnded;
         return isUsable ? link : null;
     }
 
@@ -104,6 +110,7 @@ export class RoutingHost {
                     + 'so some messages cannot take that way');
             }
         }
+        this.onRoutesChanged();
     }
 
     peerDisconnected(link) {
@@ -120,6 +127,12 @@ export class RoutingHost {
 
     ownAdvertisementChanged() {
         this.#ask(this.nodePlugin, 'onOwnAdvertisement');
+    }
+
+    /** Must be called when the list of known nodes has changed. */
+    knownNodesChanged() {
+        this.#ask(this.nodePlugin, 'onKnownNodesChanged');
+        this.onRoutesChanged();
     }
 
     localInterestStarted(groupId) {
@@ -164,6 +177,7 @@ export class RoutingHost {
         const thisMessage = lastMessage.then(() => plugin.onRoutingMessage(link, content));
         this.#lastMessages.set(link, thisMessage);
         await thisMessage;
+        this.onRoutesChanged();
     }
 
     #send(link, protocolId, bytes) {
@@ -171,7 +185,7 @@ export class RoutingHost {
         payload.set(uuidToBytes(protocolId), 0);
         payload.set(bytes, PROTOCOL_ID_SIZE);
 
-        link.send(encodePacket({
+        link.sendUrgent(encodePacket({
             version: PAN_ENCODING_BINARY,
             type: 'routing',
             ttl: 1,

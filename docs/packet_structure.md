@@ -169,7 +169,7 @@ This size was chosen because:
 Identifiers are treated as opaque values by the protocol. Any textual
 representation is an implementation detail.
 
-A node ID is derived from the node's Vouchsafe URN. See `NodeAdvertisement.md`.
+A node ID comes from the node's configuration and never changes. See `NodeAdvertisement.md`.
 
 ---
 

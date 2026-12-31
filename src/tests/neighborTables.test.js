@@ -218,4 +218,35 @@ describe('Neighbor tables', () => {
             assert.equal(PROTOCOL_ID, '9fc98705-97a5-58da-a8b2-f719de5d8f32');
         });
     });
+
+    describe('and a node that is not believed', () => {
+        it('gets no messages, and nobody hears of it, until that changes', async () => {
+            const mesh = new TableMesh();
+            const { nodes } = await mesh.build(4, [[0, 1], [1, 2]]);
+            const [first, middle, , last] = nodes;
+
+            // As if the list of known nodes did not have it.
+            const { advertisements } = middle;
+            const getAny = advertisements.get.bind(advertisements);
+            let isBelieved = false;
+            advertisements.get = (nodeId) => (nodeId === last.nodeId && !isBelieved ? null : getAny(nodeId));
+            advertisements.has = (nodeId) => getAny(nodeId) !== null;
+
+            mesh.connect(nodes[2], last);
+            await mesh.pass(MINUTE);
+            assert.equal(first.routing.connectionForNode(last.nodeId), null);
+            assert.equal(await mesh.canReach(middle, last), false);
+            assert.equal(await mesh.canReach(nodes[2], last), true);
+
+            isBelieved = true;
+            middle.routing.knownNodesChanged();
+            await mesh.pass(MINUTE);
+            assert.equal(await mesh.canReach(first, last), true);
+
+            isBelieved = false;
+            middle.routing.knownNodesChanged();
+            await mesh.pass(MINUTE);
+            assert.equal(first.routing.connectionForNode(last.nodeId), null);
+        });
+    });
 });

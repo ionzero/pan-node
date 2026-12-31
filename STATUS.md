@@ -278,11 +278,46 @@ Decided 2026-12-28: pings are for nodes. Whether actors can ping each other is u
 - [x] Limit how many requests a node answers: they count toward the message limit of the peer
 
 ---
-2026-12-28 TODO: Limit what waits for a slow actor id:NODE-SLOW-ACTOR phase:3 needs:NODE-LIMITS size:s
+2026-12-28 DONE: Limit what waits for a slow actor id:NODE-SLOW-ACTOR phase:3 needs:NODE-LIMITS size:s done:2026-12-30
 
-An actor that reads slowly, or not at all, makes messages pile up in the memory of the node. Peers have a limit since `NODE-CORE`.
+- [x] A queue for each actor, that drops the oldest messages and says how many
+- [x] The same queue keeps messages for a few seconds while the actor is away
+- [x] One limit for all queues of the node, counted with the memory that messages really need
 
-- [ ] Drop messages for the actor, or disconnect it, above a limit
+---
+2026-12-30 DONE: Keep messages while a peer restarts id:NODE-ROUTE-QUEUE phase:4 needs:NODE-SLOW-ACTOR,NODE-REDIAL size:m done:2026-12-30
+
+"Messages That Wait" in `docs/Routing.md`.
+
+- [x] Directed messages wait up to 10 seconds from the loss of their route
+- [x] What waits for a slow peer takes another way when the peer is lost
+- [x] A slow peer loses messages, and is no longer disconnected
+- [x] Try to reach a lost peer every second at first, and notice a silent one sooner
+- [x] Every limit can be set, and with 0 nothing waits
+
+---
+2026-12-30 DONE: Decide which settings can change while the node runs id:SPEC-LIVE-CONFIG phase:4 needs:NODE-ROUTE-QUEUE type:docs size:m done:2026-12-30
+
+Everything, except what the node sets up once: identities, TLS, ports and a few others.
+
+---
+2026-12-30 DONE: Change settings while the node runs id:NODE-LIVE-CONFIG phase:4 needs:SPEC-LIVE-CONFIG size:m done:2026-12-30
+
+- [x] All defaults in one file, `src/defaults.js`, and every part looks its settings up each time
+- [x] `SIGHUP` reads the files again. A mistake changes nothing, and nobody loses a connection without a reason
+- [x] `pan-node:limits:v1` for SuperActors
+- [x] `actors.json5` and `peers.json5`
+
+---
+2026-12-30 DONE: Give nodes an ID that does not depend on their key id:NODE-STABLE-ID phase:4 needs:NODE-PEER-LISTS size:m done:2026-12-30
+
+"Node IDs" in `docs/NodeAdvertisement.md`.
+
+- [x] The node ID is in the configuration. The list of known nodes says which URNs belong to it
+- [x] The list can be shared by all nodes. `connect_to` and `accept_from` in the main configuration say what a node does with it
+- [x] `only_known_nodes` decides about distant nodes that are not in the list
+- [x] One identity for peers, and one for actors, which may be the same
+- [x] A node can show actors a credential and vouches in the helo
 
 ---
 2026-12-28 DONE: Decide whether peers can be admitted by a vouch id:NODE-PEER-VOUCH phase:4 needs:NODE-PEER-AUTH size:s done:2026-12-28

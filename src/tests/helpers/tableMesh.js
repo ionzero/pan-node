@@ -31,6 +31,10 @@ class UnsignedAdvertisements {
         return nodeId === this.nodeId ? this.own : this.#known.get(nodeId) ?? null;
     }
 
+    has(nodeId) {
+        return this.get(nodeId) !== null;
+    }
+
     async add(token) {
         const [nodeId, sequenceText] = token.split('/');
         const sequence = Number(sequenceText);
@@ -52,6 +56,7 @@ export class TableMesh extends TestMesh {
         const advertisements = new UnsignedAdvertisements(nodeId);
         const node = await this.addNode({
             nodeId,
+            routeQueueClock: { timers: this.clock, now: () => this.clock.now },
             createNodePlugin: (host) => new NeighborTables(host, { advertisements, timers: this.clock }),
             createGroupPlugin: (host) => new TaggedInterest(host, { timers: this.clock, now: () => this.clock.now })
         });

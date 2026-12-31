@@ -9,6 +9,7 @@ import { TestActor } from './testActor.js';
 
 export const PEERS = 'pan-node:peers:v1';
 export const ADMIT = 'pan-node:admit:v1';
+export const LIMITS = 'pan-node:limits:v1';
 
 const getTime = () => Math.floor(Date.now() / 1000);
 
@@ -20,7 +21,7 @@ export function allowSuperActor(node, identity, purposes) {
 
 /** Where SuperActors reach a node that uses the default socket. */
 export function getSocketFile(node) {
-    return path.join(path.dirname(node.config.identity.identity_file), 'superactor.sock');
+    return path.join(path.dirname(node.config.identity.peer_identity_file), 'superactor.sock');
 }
 
 export class TestSuperActor extends TestActor {

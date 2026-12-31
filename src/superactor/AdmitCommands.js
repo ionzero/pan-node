@@ -24,11 +24,12 @@ export class AdmitCommands {
     /**
      * @param {object} options
      * @param {ControlPlane} options.controlPlane
-     * @param {number} options.answerSeconds - How long SuperActors have to answer.
+     * @param {object} options.config - The section `superactors`, with
+     *   `answer_timeout`: how many seconds SuperActors have to answer.
      */
-    constructor({ controlPlane, answerSeconds }) {
+    constructor({ controlPlane, config }) {
         this.controlPlane = controlPlane;
-        this.answerMs = answerSeconds * 1000;
+        this.config = config;
     }
 
     handle({ content, reply_to: messageId }, client) {
@@ -70,8 +71,9 @@ export class AdmitCommands {
      * @param {string} urn - Who wants to log in. That is proven already.
      * @param {object} login - Its message, with an optional `credential` and
      *   `tokens`. Nobody has checked these.
+     * @param {object} [details] - More for the question: the `node_id` of a peer.
      */
-    async ask(kind, urn, { credential, tokens }) {
+    async ask(kind, urn, { credential, tokens }, details = {}) {
         const readySessions = [...this.#ready.keys()];
         const sessions = readySessions.filter((session) => this.#ready.get(session).has(kind));
         if (sessions.length === 0) {
@@ -83,8 +85,8 @@ export class AdmitCommands {
             return false;
         }
 
-        const question = new LoginQuestion(this.answerMs);
-        const content = { question: 'login', kind, urn, credential, tokens };
+        const question = new LoginQuestion(this.config.answer_timeout * 1000);
+        const content = { question: 'login', kind, ...details, urn, credential, tokens };
         const messageIds = [];
         const sendTo = async (session) => {
             const messageId = await this.controlPlane.send(session, { purpose: this.purpose, content });

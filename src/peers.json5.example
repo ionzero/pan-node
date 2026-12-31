@@ -1,0 +1,29 @@
+// Example of peers.json5: the nodes that you know.
+//
+// It says only who they are. What this node does with them is in peer_server, in
+// config.json5. So all your nodes can have the same copy of this file. An entry for
+// the node itself is ignored.
+//
+// After a change, send SIGHUP to the node. Connections stay, except to nodes that
+// are not in the list any more, or have another URN there.
+{
+  known: [
+    // {
+    //   // From the configuration of that node, identity.node_id. It never changes.
+    //   node_id: '3d0f3c1e-5e0b-4b43-9a55-0d6a4f1c2b7e',
+    //
+    //   // The URNs that this node may have. Usually one. To change a key, add the
+    //   // new URN here first, and remove the old one afterwards.
+    //   urns: ['urn:vouchsafe:denver.…'],
+    //
+    //   // Where others can connect to it. Leave it out if they cannot.
+    //   connect_address: 'wss://denver.example.org:5874',
+    //
+    //   // Optional, and only for people who read this file
+    //   name: 'Denver'
+    // }
+
+    // Nodes that we never connect with can be here too. Then nobody on the way can
+    // pretend to be one of them.
+  ]
+}

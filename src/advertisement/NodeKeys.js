@@ -13,9 +13,12 @@ import { generateKeyPairSync, randomUUID } from 'crypto';
 export const SUITE = 'hpke-x25519-sha256-chacha20poly1305';
 
 export class NodeKeys {
-    /** @param {number} graceMs - How long to keep a key after its replacement. */
-    constructor(graceMs) {
-        this.graceMs = graceMs;
+    /**
+     * @param {object} config - The section `node_keys`, with `key_grace`: how many
+     *   seconds to keep a key after its replacement.
+     */
+    constructor(config) {
+        this.config = config;
         this.current = createKey();
         this.old = new Map();  // key ID → { key, timer }
     }
@@ -23,7 +26,7 @@ export class NodeKeys {
     /** Starts using a new key. */
     replace() {
         const key = this.current;
-        const timer = setTimeout(() => this.old.delete(key.id), this.graceMs);
+        const timer = setTimeout(() => this.old.delete(key.id), this.config.key_grace * 1000);
         this.old.set(key.id, { key, timer });
         this.current = createKey();
     }

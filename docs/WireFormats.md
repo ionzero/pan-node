@@ -56,6 +56,7 @@ The payload is a JSON object with a `msg_type`, as in `ControlMessages.md`.
 |     2 | `ttl_expired` |
 |     3 | `no_actor`    |
 |     4 | `no_key`      |
+|     5 | `queue_full`  |
 
 An unknown reason is reported to the actor as `no_route`.
 

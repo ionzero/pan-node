@@ -35,6 +35,7 @@ A control message is a packet of type `0x00`. Its payload is a JSON object in UT
 | `leave_group`       | Actor to node | Stop receiving them                 |
 | `leave_group_reply` | Node to actor |                                     |
 | `undeliverable`     | Node to actor | A flagged message or a ping did not arrive |
+| `messages_dropped`  | Node to actor | The actor was away or too slow, and missed something |
 | `ping_request`      | Both          | "Are you there?"                    |
 | `ping_response`     | Both          | "Yes"                               |
 | `disconnect`        | Both          | "I am closing this connection"      |
@@ -116,11 +117,27 @@ Sent when a directed message with `NOTIFY_ON_FAIL` set, or a ping, could not be 
   "node_id": "<node it was for>", "reason": "no_actor", "reported_by": "<node ID>" }
 ```
 
-The reasons are `no_route`, `ttl_expired`, `no_actor` and `no_key`.
+The reasons are `no_route`, `ttl_expired`, `no_actor`, `no_key` and `queue_full`.
 
 `reported_by` is the node where the message stopped. It MUST be left out unless the actor may ping other nodes (see below). Actors choose the TTL of their messages, so otherwise anyone could use this to find the nodes on the way.
 
 Receiving none does not mean the message arrived.
+
+---
+
+## Dropped Messages
+
+A node keeps messages for an actor that is slow, up to a limit. It also keeps them for an actor that has lost its connection, for a short time. This is usually less than the time in which the actor can come back with the same address. When the actor resumes, it receives them after `auth.ok`, in order.
+
+If the node had to drop any, it says how many, once the actor has received everything else:
+
+```json
+{ "msg_type": "messages_dropped", "count": 12 }
+```
+
+The count includes group messages. The node does not know any more what was in them, so an actor that needs them has to ask the others.
+
+Whatever was already on the wire when a connection broke is lost without being counted.
 
 ---
 

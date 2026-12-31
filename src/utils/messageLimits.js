@@ -2,19 +2,6 @@
 //
 // Limits how fast one connection may send, and how many mistakes it may make.
 
-export const DEFAULT_ACTOR_LIMITS = {
-    message_limit: 500,         // Messages allowed per window
-    window_seconds: 10,
-    disconnect_threshold: 5,    // Errors before the connection is closed
-    error_reset_window: 120     // Seconds without an error before the count starts again
-};
-
-// A peer carries the messages of all its actors, so it needs far more room.
-export const DEFAULT_PEER_LIMITS = {
-    ...DEFAULT_ACTOR_LIMITS,
-    message_limit: 20000
-};
-
 /**
  * Keeps the counts for one connection.
  *
@@ -24,6 +11,7 @@ export const DEFAULT_PEER_LIMITS = {
  * limit for long.
  */
 export class MessageLimits {
+    /** @param {object} settings - `spam_protection`. Looked up each time. */
     constructor(settings) {
         this.settings = settings;
         this.tokens = settings.message_limit;

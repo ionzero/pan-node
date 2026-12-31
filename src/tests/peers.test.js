@@ -16,10 +16,10 @@ import {
     decodeJsonPayload,
     decodePacket,
     encodePacket,
-    nodeIdForUrn,
     uuidToBytes,
     verifyHeloToken
 } from '@ionzero/pan-util';
+import { createAdvertisementToken } from '../advertisement/tokens.js';
 import { findFreePort } from './helpers/testNode.js';
 import { approve, dial, makePeerNode } from './helpers/testPeers.js';
 import { TestActor } from './helpers/testActor.js';
@@ -77,7 +77,7 @@ describe('Peers', function() {
         it(`connect and pass messages ${tls ? 'with' : 'without'} TLS`, async () => {
             const nodeA = await makeNode({ tls });
             const nodeB = await makeNode({ tls });
-            approve(nodeB, nodeA.urn);
+            approve(nodeB, nodeA);
             dial(nodeA, nodeB);
             await nodeB.start();
             await nodeA.start();
@@ -91,8 +91,8 @@ describe('Peers', function() {
     it('keep one connection when both dial', async () => {
         const nodeA = await makeNode();
         const nodeB = await makeNode();
-        approve(nodeA, nodeB.urn);
-        approve(nodeB, nodeA.urn);
+        approve(nodeA, nodeB);
+        approve(nodeB, nodeA);
         dial(nodeA, nodeB);
         dial(nodeB, nodeA);
         await Promise.all([nodeA.start(), nodeB.start()]);
@@ -130,14 +130,36 @@ describe('Peers', function() {
         const nodeA = await makeNode();
         const nodeB = await makeNode();
         const nodeC = await makeNode();
-        approve(nodeB, nodeA.urn);
+        approve(nodeB, nodeA);
         // The address of B, with the URN of C.
-        nodeA.config.peer_server.peering.connect_to.push({ url: nodeB.peerUrl, urn: nodeC.urn });
+        dial(nodeA, { nodeId: nodeB.nodeId, urn: nodeC.urn }, nodeB.peerUrl);
         await nodeB.start();
         await nodeA.start();
 
-        await nodeA.waitForOutput(/it is urn:vouchsafe:\S+, and not/);
+        await nodeA.waitForOutput(/has the URN urn:vouchsafe:\S+, which is not one of those/);
         assert.doesNotMatch(nodeB.output, /connected/);
+    });
+
+    it('does not log in to a node with another ID, even if it has the right URN', async () => {
+        const nodeA = await makeNode();
+        const nodeB = await makeNode();
+        dial(nodeA, { nodeId: randomUUID(), urn: nodeB.urn }, nodeB.peerUrl);
+        await nodeB.start();
+        await nodeA.start();
+        await nodeA.waitForOutput(/Cannot connect to peer \S+: it is node/);
+    });
+
+    it('accepts any of the URNs that a node may have', async () => {
+        const nodeA = await makeNode();
+        const nodeB = await makeNode();
+        const otherUrn = 'urn:vouchsafe:next.abc';
+        approve(nodeB, nodeA);
+        dial(nodeA, nodeB);
+        nodeB.peers.known[0].urns.unshift(otherUrn);
+        nodeA.peers.known[0].urns.unshift(otherUrn);
+        await nodeB.start();
+        await nodeA.start();
+        await nodeA.waitForOutput(/connected \(outbound\)/);
     });
 
     describe('with someone in between', () => {
@@ -167,9 +189,9 @@ describe('Peers', function() {
         it('refuses, because the certificate is not the one that the peer names', async () => {
             const nodeA = await makeNode({ tls: true });
             const nodeB = await makeNode({ tls: true });
-            approve(nodeB, nodeA.urn);
+            approve(nodeB, nodeA);
             const relay = await startRelay(nodeB);
-            nodeA.config.peer_server.peering.connect_to.push({ url: relay.url, urn: nodeB.urn });
+            dial(nodeA, nodeB, relay.url);
             await nodeB.start();
             await nodeA.start();
 
@@ -180,12 +202,12 @@ describe('Peers', function() {
         it('accepts a proxy whose certificate the operator listed', async () => {
             const nodeA = await makeNode({ tls: true });
             const nodeB = await makeNode({ tls: true });
-            approve(nodeB, nodeA.urn);
+            approve(nodeB, nodeA);
             const proxy = await startRelay(nodeB);
             const proxyCertFile = path.join(nodeB.directory, 'proxy.pem');
             fs.writeFileSync(proxyCertFile, proxy.cert);
             nodeB.config.tls.proxy_cert_files = [proxyCertFile];
-            nodeA.config.peer_server.peering.connect_to.push({ url: proxy.url, urn: nodeB.urn });
+            dial(nodeA, nodeB, proxy.url);
             await nodeB.start();
             await nodeA.start();
 
@@ -241,8 +263,8 @@ describe('Peers', function() {
 
         beforeEach(async () => {
             node = await makeNode();
-            peer = await createVouchsafeIdentity('approved-peer');
-            approve(node, peer.urn);
+            peer = { ...await createVouchsafeIdentity('approved-peer'), nodeId: randomUUID() };
+            approve(node, peer);
             await node.start();
             socket = await openSocket(node.peerUrl);
         });
@@ -252,7 +274,7 @@ describe('Peers', function() {
         it('admits an approved peer, to show that the tests below are fair', async () => {
             const helo = await getHelo(socket);
             const token = await createLoginToken(peer, PURPOSES.PEER_LOGIN, helo);
-            socket.sendControl({ msg_type: 'auth', token }, { nodeId: nodeIdForUrn(peer.urn) });
+            socket.sendControl({ msg_type: 'auth', token }, { nodeId: peer.nodeId });
             const reply = await socket.receive();
             assert.equal(reply.payload.msg_type, 'auth.ok');
         });
@@ -266,10 +288,37 @@ describe('Peers', function() {
             await socket.closed;
         });
 
+        it('refuses a node that uses our own node ID, and tells the operator', async () => {
+            const helo = await getHelo(socket);
+            const token = await createLoginToken(peer, PURPOSES.PEER_LOGIN, helo);
+            socket.sendControl({ msg_type: 'auth', token }, { nodeId: node.nodeId });
+            const reply = await socket.receive();
+            assert.equal(reply.payload.reason, 'not_admitted');
+            await node.waitForOutput(/uses the ID of this node. Was a configuration copied/);
+        });
+
+        it('tells the operator when others hear of another node with our ID', async () => {
+            await logIn({ node: [NEIGHBOR_TABLES] });
+            const token = await createAdvertisementToken(node.nodeId, peer, 9e9, { id: randomUUID(), public: 'x' });
+            sendRouting(peer.nodeId, Buffer.concat([Buffer.from([2]), Buffer.from(token)]));
+            await node.waitForOutput(/\[advertisement\].*uses the ID of this node/);
+            assert.equal(socket.readyState, socket.OPEN);
+        });
+
+        it('does not get what is meant for actors', async () => {
+            await node.stop();
+            Object.assign(node.config.identity, { credential: 'for actors', tokens: ['x'] });
+            await node.start();
+            socket = await openSocket(node.peerUrl);
+            socket.sendControl({ msg_type: 'helo', nonce: randomUUID() });
+            const { payload } = await socket.receive();
+            assert.deepEqual(Object.keys(payload).sort(), ['helo_token', 'msg_type']);
+        });
+
         it('refuses the login of an actor', async () => {
             const helo = await getHelo(socket);
             const token = await createLoginToken(peer, PURPOSES.ACTOR_LOGIN, helo);
-            socket.sendControl({ msg_type: 'auth', token }, { nodeId: nodeIdForUrn(peer.urn) });
+            socket.sendControl({ msg_type: 'auth', token }, { nodeId: peer.nodeId });
             const reply = await socket.receive();
             assert.equal(reply.payload.reason, 'invalid_token');
         });
@@ -277,7 +326,7 @@ describe('Peers', function() {
         it('refuses the old token format', async () => {
             await getHelo(socket);
             const token = await createAttestation(peer.urn, peer.keypair, { purpose: 'node-auth' });
-            socket.sendControl({ msg_type: 'auth', token }, { nodeId: nodeIdForUrn(peer.urn) });
+            socket.sendControl({ msg_type: 'auth', token }, { nodeId: peer.nodeId });
             const reply = await socket.receive();
             assert.equal(reply.payload.reason, 'invalid_token');
         });
@@ -286,7 +335,7 @@ describe('Peers', function() {
         async function logIn(routing) {
             const helo = await getHelo(socket);
             const token = await createLoginToken(peer, PURPOSES.PEER_LOGIN, helo);
-            const nodeId = nodeIdForUrn(peer.urn);
+            const { nodeId } = peer;
             socket.sendControl({ msg_type: 'auth', token, routing }, { nodeId });
             const { payload } = await socket.receive();
             assert.equal(payload.msg_type, 'auth.ok');
@@ -299,7 +348,7 @@ describe('Peers', function() {
                 type: 'routing',
                 ttl: 1,
                 from: { node_id: nodeId, conn_id: NULL_ID },
-                to: { node_id: nodeIdForUrn(node.urn), conn_id: NULL_ID },
+                to: { node_id: node.nodeId, conn_id: NULL_ID },
                 payload: Buffer.concat([uuidToBytes(NEIGHBOR_TABLES), bytes])
             }));
         }
@@ -367,7 +416,7 @@ describe('Peers', function() {
 
         it('leaves the real peer connected when a stranger uses its node ID', async () => {
             const helo = await getHelo(socket);
-            const nodeId = nodeIdForUrn(peer.urn);
+            const { nodeId } = peer;
             const token = await createLoginToken(peer, PURPOSES.PEER_LOGIN, helo);
             socket.sendControl({ msg_type: 'auth', token }, { nodeId });
             await socket.receive();
@@ -417,8 +466,8 @@ describe('Peers', function() {
     for (const [description, makeFakeToken] of Object.entries(fakeTokens)) {
         it(`does not log in to an impostor that ${description}`, async () => {
             const nodeA = await makeNode();
-            const real = await createVouchsafeIdentity('real-node');
-            const oldToken = await createHeloToken(real, { nonce: randomUUID(), nodeNonce: randomUUID() });
+            const real = { ...await createVouchsafeIdentity('real-node'), nodeId: randomUUID() };
+            const oldToken = await createHeloToken(real, { nodeId: real.nodeId, nonce: randomUUID(), nodeNonce: randomUUID() });
             const port = await findFreePort();
             const impostor = new WebSocketServer({ port });
             otherServers.push(impostor);
@@ -434,14 +483,14 @@ describe('Peers', function() {
                         version: PAN_ENCODING_BINARY,
                         type: 'node_control',
                         ttl: 1,
-                        from: { node_id: nodeIdForUrn(real.urn), conn_id: NULL_ID },
+                        from: { node_id: real.nodeId, conn_id: NULL_ID },
                         to: { node_id: NULL_ID, conn_id: NULL_ID },
                         payload: { msg_type: 'helo', helo_token: makeFakeToken(oldToken, message.nonce) }
                     }));
                 });
             });
 
-            nodeA.config.peer_server.peering.connect_to.push({ url: `ws://localhost:${port}`, urn: real.urn });
+            dial(nodeA, real, `ws://localhost:${port}`);
             await nodeA.start();
             await nodeA.waitForOutput(/Cannot connect to peer/);
 

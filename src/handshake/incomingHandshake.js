@@ -14,7 +14,10 @@ import { log, log_scrub } from '../utils/log.js';
 export class IncomingHandshake {
     /**
      * @param {object} options
-     * @param {object} options.identity - This node (see nodeIdentity.js).
+     * @param {object} options.node - This node: its `nodeId`, `serverName` and
+     *   `welcomeMessage`.
+     * @param {object} options.identity - What this node proves itself with, on this
+     *   side. Its `credential` and `tokens` go to the caller, if there are any.
      * @param {object} options.certificate - See certificate.js.
      * @param {string} options.loginPurpose - One of PURPOSES in pan-util.
      * @param {number} options.heloTimeout - Seconds to send the helo.
@@ -71,25 +74,27 @@ export class IncomingHandshake {
         // Another message can arrive while this one is waiting, and must not
         // be handled in the same state again.
         this.state = 'sending_helo';
-        const { identity, certificate, send, loginTimeout } = this.options;
+        const { node, identity, certificate, send, loginTimeout } = this.options;
 
         if (typeof message.nonce !== 'string') {
             return this.abort('the helo has no nonce');
         }
 
         const heloToken = await createHeloToken(identity, {
+            nodeId: node.nodeId,
             nonce: message.nonce,
             nodeNonce: this.nodeNonce,
             certificateFingerprints: certificate.getFingerprints(),
             hostnames: certificate.hostnames,
-            serverName: identity.serverName,
-            welcomeMessage: identity.welcomeMessage
+            serverName: node.serverName,
+            welcomeMessage: node.welcomeMessage
         });
         if (this.state === 'closed') {
             return;
         }
 
-        send('helo', { helo_token: heloToken });
+        const { credential, tokens } = identity;
+        send('helo', { helo_token: heloToken, credential, tokens });
         this.state = 'waiting_for_auth';
         this.startTimer(loginTimeout);
     }

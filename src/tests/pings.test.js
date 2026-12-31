@@ -25,16 +25,16 @@ describe('Pings', function() {
             }
             const [a, b, c, d] = nodes;
             for (const [from, to] of [[a, b], [b, c], [c, d]]) {
-                approve(to, from.urn);
+                approve(to, from);
                 dial(from, to);
             }
             const identity = await createVouchsafeIdentity('admin');
-            a.config.actor_server.allow_remote_ping = [identity.urn];
+            a.actors.allow_remote_ping = [identity.urn];
 
             for (const node of [d, c, b, a]) {
                 await node.start();
             }
-            nodeIds = nodes.map(({ output }) => output.match(/with node ID (\S+)/)[1]);
+            nodeIds = nodes.map(({ nodeId }) => nodeId);
 
             admin = new TestActor();
             admin.identity = identity;

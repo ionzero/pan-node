@@ -101,7 +101,7 @@ The comparison is repeated just before sending. If the route has returned, nothi
 
 **Changes are quick, losses are slow.** A node whose connection drops waits a long time before announcing the loss, because the peer will probably return. Only that node waits. Once it does announce the loss, others pass it on promptly, so the delay does not add up hop by hop.
 
-Until then, a packet sent along the lost route is dropped at the break, and the node there corrects the neighbor that sent it (see "Correcting a Neighbor").
+Until then, a packet sent along the lost route stops at the break. It waits there for a few seconds (see "Messages That Wait" in `Routing.md`), and the node there corrects the neighbor that sent it (see "Correcting a Neighbor").
 
 ---
 
@@ -228,7 +228,7 @@ In the last column, more than half of all pairs of nodes had no connection at al
 ## Known Limits
 
 * **Node IDs and distances are visible** to direct peers. Group membership is not.
-* **Peers are trusted to route honestly.** A peer cannot forge another node's identity, but it can claim a short route and then drop the traffic. Operators remove such a peer.
+* **Peers are trusted to route honestly.** A peer can claim a short route and then drop the traffic. It can also pretend to be a distant node, unless that node is in our list (see `NodeAdvertisement.md`). Operators remove such a peer.
 * **Packets sent while a connection is down may be lost.** The sender is told if it asked to be. A retry normally succeeds if another route exists.
 
 ---

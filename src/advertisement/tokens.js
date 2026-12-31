@@ -4,26 +4,27 @@
 // who I am, and this is how to send me something that only I can read".
 
 import { createAttestation, validateVouchToken } from 'vouchsafe';
-import { nodeIdForUrn } from '@ionzero/pan-util';
+import { isUsableNodeId } from '../utils/checks.js';
 import { SUITE } from './NodeKeys.js';
 
 const PURPOSE = 'pan-node-advertisement';
 const VERSION = 1;
 
 /**
- * @param {object} identity - This node (see nodeIdentity.js).
+ * @param {string} nodeId - This node.
+ * @param {object} identity - What it proves itself with towards other nodes.
  * @param {number} sequence
  * @param {object} key - From NodeKeys.
  * @returns {Promise<string>} The signed token.
  */
-export function createAdvertisementToken(identity, sequence, key) {
+export function createAdvertisementToken(nodeId, identity, sequence, key) {
     return createAttestation(identity.urn, identity.keypair, {
         // Without this, Vouchsafe adds the current time, and a node with a slow
         // clock would refuse the token.
         nbf: null,
         purpose: PURPOSE,
         adv_version: VERSION,
-        node_id: identity.nodeId,
+        node_id: nodeId,
         sequence,
         keys: [{ suite: SUITE, key_id: key.id, public: key.public }]
     });
@@ -33,7 +34,8 @@ export function createAdvertisementToken(identity, sequence, key) {
  * Checks a token from another node, and returns what it says. Throws if it is
  * not a valid advertisement.
  *
- * This shows that the node is who it says, and not that it can be trusted.
+ * This shows who signed it. Whether that is really the node with this ID is up to
+ * the caller.
  */
 export async function readAdvertisementToken(token) {
     const claims = await validateVouchToken(token);
@@ -41,8 +43,8 @@ export async function readAdvertisementToken(token) {
     if (claims.kind !== 'vch:attest' || claims.purpose !== PURPOSE) {
         throw new Error('The token is not a node advertisement');
     }
-    if (claims.node_id !== nodeIdForUrn(claims.iss)) {
-        throw new Error('The node ID does not belong to the identity that signed the advertisement');
+    if (!isUsableNodeId(claims.node_id)) {
+        throw new Error('The advertisement has no valid node ID');
     }
     if (!Number.isSafeInteger(claims.sequence) || claims.sequence < 0) {
         throw new Error('The advertisement has no valid sequence number');
@@ -50,7 +52,7 @@ export async function readAdvertisementToken(token) {
 
     return {
         token,
-        nodeId: claims.node_id,
+        nodeId: claims.node_id.toLowerCase(),
         urn: claims.iss,
         sequence: claims.sequence,
         // A later version may describe keys in another way. The rest means the

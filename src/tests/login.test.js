@@ -2,10 +2,8 @@
 
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { createAttestation, createVouchToken, createVouchsafeIdentity, revokeVouchToken } from 'vouchsafe';
-import { PAN_ENCODING_BINARY, PURPOSES, createLoginToken, nodeIdForUrn } from '@ionzero/pan-util';
+import { PAN_ENCODING_BINARY, PURPOSES, createLoginToken } from '@ionzero/pan-util';
 import { TestNode, makeConfig } from './helpers/testNode.js';
 import { TestActor } from './helpers/testActor.js';
 
@@ -46,7 +44,7 @@ describe('Logging in', function() {
         it('learns who the node is before it says who it is', async () => {
             const { urn, nodeId, serverName, hostnames } = await actor.helo(node.actorUrl);
             assert.equal(urn, node.urn);
-            assert.equal(nodeId, nodeIdForUrn(node.urn));
+            assert.equal(nodeId, node.nodeId);
             assert.equal(serverName, 'Test node');
             assert.deepEqual(hostnames, ['node.example.org']);
         });
@@ -222,20 +220,15 @@ describe('Logging in', function() {
     describe('to a node that admits only some', () => {
         const ACTOR_CONNECT = PURPOSES.ACTOR_CONNECT;
         let operator;
-        let trustFile;
 
         beforeEach(async () => {
             operator = await createVouchsafeIdentity('operator');
             actor.identity = await createVouchsafeIdentity('member');
         });
 
-        // The list goes in the node's own directory, which is removed later.
-        async function startStrictNode(trustedIssuers) {
-            const config = await makeConfig();
-            node = new TestNode(config);
-            trustFile = path.join(node.directory, 'trusted.json');
-            fs.writeFileSync(trustFile, JSON.stringify({ trusted_issuers: trustedIssuers }));
-            config.actor_auth_manager.methods.local = { type: 'local', trusted_actors_config_file: trustFile };
+        async function startStrictNode(allowed) {
+            node = new TestNode(await makeConfig());
+            node.actors = { allowed };
             await node.start();
         }
 
@@ -248,26 +241,19 @@ describe('Logging in', function() {
         }
 
         it('admits an identity on the list', async () => {
-            await startStrictNode({ [actor.identity.urn]: [ACTOR_CONNECT] });
+            await startStrictNode([actor.identity.urn]);
             await actor.login(node.actorUrl);
         });
 
-        it('refuses one that is on the list for something else', async () => {
-            await startStrictNode({ [actor.identity.urn]: ['msg-signing'] });
-            await actor.helo(node.actorUrl);
-            await actor.sendAuth();
-            await assertRefused('not_admitted');
-        });
-
         it('refuses one that is not on the list', async () => {
-            await startStrictNode({ [operator.urn]: [ACTOR_CONNECT] });
+            await startStrictNode([operator.urn]);
             await actor.helo(node.actorUrl);
             await actor.sendAuth();
             await assertRefused('not_admitted');
         });
 
         it('admits one that the operator vouched for', async () => {
-            await startStrictNode({ [operator.urn]: [ACTOR_CONNECT] });
+            await startStrictNode([operator.urn]);
             const credential = await makeCredential();
             await actor.login(node.actorUrl, { credential, tokens: [await vouchFor(credential)] });
         });
@@ -303,20 +289,12 @@ describe('Logging in', function() {
 
         for (const [description, makeLogin] of Object.entries(badCredentials)) {
             it(`refuses a credential ${description}`, async () => {
-                await startStrictNode({ [operator.urn]: [ACTOR_CONNECT] });
+                await startStrictNode([operator.urn]);
                 await actor.helo(node.actorUrl);
                 await actor.sendAuth(await makeLogin());
                 await assertRefused('not_admitted');
             });
         }
-
-        it('admits nobody when the list cannot be read', async () => {
-            await startStrictNode({ [actor.identity.urn]: [ACTOR_CONNECT] });
-            fs.writeFileSync(trustFile, '{ oops');
-            await actor.helo(node.actorUrl);
-            await actor.sendAuth();
-            await assertRefused('not_admitted');
-        });
     });
 
     describe('in time', () => {

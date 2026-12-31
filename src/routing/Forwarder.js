@@ -14,8 +14,9 @@
 //   - A packet with the flag PRIVILEGED is only for SuperActors, and one
 //     without it is only for ordinary actors (see SuperActors.md).
 //
-// A message that cannot be delivered is dropped. FailureNotices.js tells its
-// sender, if the sender asked for that.
+// A message for one actor can wait for a moment if its route has just been lost
+// (see RouteQueue.js). Otherwise, one that cannot be delivered is dropped.
+// FailureNotices.js tells its sender, if the sender asked for that.
 //
 // `source` says where a packet came from. It has either an `actor`, an
 // ActorConnection, or a `link`, a PeerLink.
@@ -39,6 +40,7 @@ export class Forwarder {
      * @param {object} options.actorRegistry
      * @param {object} options.groupManager
      * @param {SeenMessages} options.seenMessages
+     * @param {RouteQueue} options.routeQueue
      * @param {Sealer} options.sealer
      * @param {PendingReplies} options.pendingReplies
      * @param {(urn: string) => boolean} options.mayPingRemotely - See
@@ -55,6 +57,9 @@ export class Forwarder {
         this.groupManager = groupManager;
         this.seenMessages = seenMessages;
         this.sealer = sealer;
+        this.routeQueue = options.routeQueue;
+        routing.onRoutesLost = (nodeIds) => this.routeQueue.nodesLost(nodeIds);
+        routing.onRoutesChanged = () => this.routeQueue.routesChanged();
         // Sealing and opening take a moment. A short message must not overtake a
         // long one because of that.
         this.inOrder = new InOrder();
@@ -140,7 +145,8 @@ export class Forwarder {
             return;
         }
         // Sealing is for nothing if the message cannot leave.
-        if (this.routing.connectionForNode(nodeId) === null) {
+        const mayLeave = this.#hasRoute(packet, source) || this.routeQueue.isReturnExpected(nodeId);
+        if (!mayLeave) {
             log.debug(`[routing] No route to node ${nodeId}`);
             this.notices.report(packet, source, 'no_route');
             return;
@@ -209,11 +215,11 @@ export class Forwarder {
     /** Gives a direct packet to the actor here that it is for. */
     #deliver(packet, source) {
         const actor = this.#findReceiver(packet, packet.to.conn_id);
-        // An actor that lost its connection may come back, but for now a message
-        // to it is lost, like one to an actor that has left.
-        const isSent = this.#mayEnter(packet, source) && (actor?.send(packet) ?? false);
-        if (!isSent) {
-            this.notices.report(packet, source, 'no_actor');
+        const report = (reason) => this.notices.report(packet, source, reason);
+        if (actor && this.#mayEnter(packet, source)) {
+            actor.send(packet, report);
+        } else {
+            report('no_actor');
         }
     }
 
@@ -241,16 +247,21 @@ export class Forwarder {
         this.#sendTowardNode(this.pings.createRequest(ping), { actor });
     }
 
+    #hasRoute(packet, source) {
+        return this.routing.connectionForNode(packet.to.node_id, source.link) !== null;
+    }
+
+    /** Sends a packet for one other node on its way, or lets it wait for a route. */
     #sendTowardNode(packet, source) {
         const { node_id: nodeId } = packet.to;
         const link = this.routing.connectionForNode(nodeId, source.link);
 
         if (link === null) {
-            log.debug(`[routing] No route to node ${nodeId}`);
+            // The peer may know another way for the next packet.
             if (source.link) {
                 this.routing.noRoute(source.link, nodeId);
             }
-            this.notices.report(packet, source, 'no_route');
+            this.#waitForRoute(packet, source);
             return;
         }
 
@@ -262,7 +273,33 @@ export class Forwarder {
         if (source.actor) {
             this.notices.expect(packet, source.actor);
         }
-        this.#passOn(packet, ttl, [link]);
+        this.#passOn(packet, ttl, [link], (reason) => {
+            if (reason === 'link_lost') {
+                // It was still waiting for the peer, so it can take another way.
+                this.#sendTowardNode(packet, source);
+            } else {
+                this.notices.report(packet, source, reason);
+            }
+        });
+    }
+
+    #waitForRoute(packet, source) {
+        const { node_id: nodeId } = packet.to;
+        // A ping asks whether there is a way now, and not in a few seconds.
+        const isPing = packet.type === 'ping_request' || packet.type === 'ping_response';
+
+        if (isPing || !this.routeQueue.isReturnExpected(nodeId)) {
+            log.debug(`[routing] No route to node ${nodeId}`);
+            this.notices.report(packet, source, 'no_route');
+            return;
+        }
+        this.routeQueue.add({
+            nodeId,
+            size: packet.payload.length,
+            hasRoute: () => this.#hasRoute(packet, source),
+            onRoute: () => this.#sendTowardNode(packet, source),
+            onDropped: (reason) => this.notices.report(packet, source, reason)
+        });
     }
 
     /**
@@ -284,13 +321,14 @@ export class Forwarder {
         return Math.min(Math.max(ttl, 0), this.maxTtl);
     }
 
-    #passOn(packet, ttl, links) {
+    /** `onDropped` is described in peerLink.js. */
+    #passOn(packet, ttl, links, onDropped) {
         if (links.length === 0) {
             return;
         }
         const bytes = encodePacket({ ...packet, version: PAN_ENCODING_BINARY, ttl });
         for (const link of links) {
-            link.send(bytes);
+            link.send(bytes, onDropped);
         }
     }
 }

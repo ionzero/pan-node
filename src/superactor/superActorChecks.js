@@ -77,17 +77,10 @@ function checkListen(listen, problems) {
 }
 
 /** A node that asks someone who cannot answer would refuse everyone. */
-function checkQuestions(config, allowed, problems) {
-    const { order = ['local'], methods = {} } = config.actor_auth_manager ?? {};
-    const asksAboutActors = Array.isArray(order) && order.some((name) => methods[name]?.type === 'superactor');
-    const askAboutPeers = config.peer_server?.peering?.ask_superactor;
-
-    if (askAboutPeers !== undefined && typeof askAboutPeers !== 'boolean') {
-        problems.push('peer_server.peering.ask_superactor must be true or false');
-    }
-
+function checkQuestions({ actors, peer_server: peerServer }, allowed, problems) {
+    const isAsking = actors?.ask_superactor === true || peerServer?.ask_superactor === true;
     const canAnyoneAnswer = allowed.some((entry) => entry?.purposes?.includes?.(ADMIT_PURPOSE));
-    if ((asksAboutActors || askAboutPeers === true) && !canAnyoneAnswer) {
+    if (isAsking && !canAnyoneAnswer) {
         problems.push(`The node should ask a SuperActor about logins, but none in superactors.allowed has the purpose ${ADMIT_PURPOSE}`);
     }
 }

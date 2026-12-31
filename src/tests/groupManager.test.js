@@ -2,6 +2,7 @@
 // tested on a running node.
 
 import assert from 'node:assert/strict';
+import { DEFAULTS } from '../defaults.js';
 import groupManager from '../actor/groupManager.js';
 
 describe('Interest in a group', () => {
@@ -10,7 +11,7 @@ describe('Interest in a group', () => {
 
     beforeEach(async () => {
         news = [];
-        manager = await groupManager.initialize({ max_message_types: 2 }, {
+        manager = await groupManager.initialize({ ...DEFAULTS.group_manager, max_message_types: 2 }, {
             onInterestStarted: (group) => news.push(`${group} started`),
             onInterestEnded: (group) => news.push(`${group} ended`)
         });

@@ -1,8 +1,7 @@
 // SuperActorAccess.js
 //
 // Which SuperActors there are, what each may do, and who is locked out. This
-// comes only from the operator's configuration. Nothing can change it while the
-// node runs.
+// comes only from the operator's configuration, and no SuperActor can change it.
 
 // How long a SuperActor has to wait after a violation.
 const LOCKOUT_MS = 30 * 1000;
@@ -13,9 +12,17 @@ export class SuperActorAccess {
 
     /** @param {object[]} allowed - Entries with `urn` and `purposes`. */
     constructor(allowed) {
-        for (const { urn, purposes } of allowed) {
-            this.#purposes.set(urn, purposes);
-        }
+        this.update(allowed);
+    }
+
+    /** Takes over a new list. Returns the URNs that may do less than before. */
+    update(allowed) {
+        const before = this.#purposes;
+        this.#purposes = new Map(allowed.map(({ urn, purposes }) => [urn, purposes]));
+
+        const mayDoLess = ([urn, purposes]) => !this.isListed(urn)
+            || purposes.some((purpose) => !this.isGranted(urn, purpose));
+        return [...before].filter(mayDoLess).map(([urn]) => urn);
     }
 
     isListed(urn) {

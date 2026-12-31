@@ -4,21 +4,46 @@
 // PAN_CONFIG to the path of your copy.
 //
 // File names are relative to the directory of this file.
+//
+// After a change, send SIGHUP to the node. It then uses the new settings without
+// closing any connection. A few need a restart, and the log says which: identity,
+// tls, the ports, superactors.listen, superactors.accept_from_outside and
+// routing.max_ttl.
 {
-  // Who this node is, to actors and to other nodes. Create an identity with:
-  //   npx create_vouchsafe_id --label my-node \
-  //     --create-unencrypted-identity-file --output node_identity.json
-  // Anyone who can read this file can pretend to be your node.
+  // Who this node is. Changing any of this needs a restart.
   identity: {
-    identity_file: 'node_identity.json',
+    // The address of this node on the network. It should never change. Create one
+    // with: node -p "crypto.randomUUID()"
+    node_id: 'PUT-A-UUID-HERE',
+
+    // How it proves itself. Other nodes know it by the first identity, and actors
+    // by the second one, so that actors do not learn the first. Both can be the
+    // same file. Create one with:
+    //   npx create_vouchsafe_id --label my-node \
+    //     --create-unencrypted-identity-file --output peer_identity.json
+    // Anyone who can read these files can pretend to be your node.
+    peer_identity_file: 'peer_identity.json',
+    actor_identity_file: 'actor_identity.json',
+
+    // Optional: a token by the actor identity, and the vouches of others for it.
+    // Actors get them when they connect, and can use them to decide whether to
+    // trust this node. That helps when the actor identity changes often.
+    // credential: '…',
+    // tokens: ['…'],
 
     // The node writes the number of its last advertisement here. Without this
-    // setting, it is a file next to the identity.
+    // setting, it is a file next to the peer identity.
     // sequence_file: '/var/lib/pan/sequence',
 
     server_name: 'My PAN node',
     welcome_message: 'Welcome!'
   },
+
+  // Who may log in as an actor, and which other nodes there are. See
+  // actors.json5.example and peers.json5.example. Without a peers_file, this node
+  // is on its own.
+  actors_file: 'actors.json5',
+  peers_file: 'peers.json5',
 
   // Encryption of the connections to this node. Without any settings, the node
   // makes its own certificate each time it starts. That is as safe as one from
@@ -54,10 +79,12 @@
     auth_timeout: 120,        // Seconds to log in. An app may be asking its user
     reconnect_timeout: 120,   // Seconds to come back with the same address
 
-    // Whether actors may ping other nodes, and see which node a message did not
-    // get past. That shows how the network is built. true, false, or a list of
-    // the actors that may: ['urn:vouchsafe:...']
-    allow_remote_ping: false,
+    // What may wait for one actor that is too slow, or has lost its connection.
+    // The oldest messages are dropped when it is full. 0: whatever the actor
+    // cannot take at once is dropped
+    max_queue_bytes: 1048576,
+    // How many seconds to keep messages for an actor without a connection. 0: none
+    keep_for_reconnect: 30,
 
     // A quiet actor is asked whether it is still there, and dropped if it does
     // not answer. In seconds of silence.
@@ -85,9 +112,10 @@
 
   // Programs that may configure this node while it runs (see SuperActors.md).
   // Each has an identity of its own, and the purposes that it is trusted with.
-  // Nothing can change this list while the node runs.
+  // No SuperActor can change this list.
   superactors: {
     // { urn: 'urn:vouchsafe:...', purposes: ['pan-node:peers:v1', 'pan-node:admit:v1'] }
+    //   pan-node:limits:v1   change the limits and timeouts in this file
     //   pan-node:peers:v1    which nodes connect to this one, and to which it connects
     //   pan-node:admit:v1    who may log in, if the node is told to ask (see below)
     // The node does not listen for SuperActors at all if this is empty.
@@ -110,37 +138,46 @@
     answer_timeout: 5         // Seconds to decide about a login
   },
 
-  // Who may connect as an actor
-  actor_auth_manager: {
-    methods: {
-      local: {
-        type: 'local',
-
-        // true: anyone with a Vouchsafe identity.
-        // false: only identities in trusted_actors_config_file, and those
-        // that they vouch for. It looks like this:
-        //   { trusted_issuers: { 'urn:vouchsafe:...': ['actor-connect'] } }
-        allow_untrusted_actors: true,
-        trusted_actors_config_file: 'trusted_actors.json'
-      }
-
-      // Asks the SuperActors about everyone that the methods before it did not
-      // admit. Add it to the order too: order: ['local', 'ask']
-      // ask: { type: 'superactor' }
-    }
-  },
-
-  // Where other nodes connect
+  // Where other nodes connect. Anyone who can reach this port can ask the node for
+  // its peer URN. If actors should not learn it, only the peers may reach the port:
+  // use a firewall, or a private network between the nodes.
   peer_server: {
     port: 5874,
     max_connections: 1000,
     max_added_peers: 1000,          // How many nodes SuperActors can add
-    ping_interval: 30,              // As for actors
-    silence_timeout: 90,
+    ping_interval: 10,              // As for actors
+    silence_timeout: 25,
+
+    // What may wait for one peer that is too slow. 0: nothing, as for actors
+    max_queue_bytes: 16777216,
+
+    // The nodes that this one connects to, and stays connected to. They must be in
+    // the peers_file, with a connect_address. An entry can also be an object:
+    //   { node_id: '…', credential: '…', tokens: ['…'] }
+    // The credential is a token that shows the other node why it should let us in,
+    // and `tokens` holds the vouches that belong to it. Both are optional.
+    connect_to: [
+      // '3d0f3c1e-5e0b-4b43-9a55-0d6a4f1c2b7e',   // Denver
+    ],
+
+    // The nodes that may connect to this one, in the same way. Or 'known', for
+    // every node in the peers_file.
+    accept_from: [],
+
+    // Connected nodes must always be in the peers_file with the right URN, unless a
+    // SuperActor lets them in. This is about nodes that we only hear of through
+    // others:
+    //   false: believe what others say about nodes that are not in the file. Any
+    //          node on the network could then pretend to be one of those
+    //   true:  nodes that are not in the file do not exist for us
+    only_known_nodes: false,
+
+    // Whether to ask the SuperActors about any other node that wants to connect
+    ask_superactor: false,
 
     // When the connection to one of the nodes in connect_to is lost, or cannot be
-    // made, the node tries again after this many seconds. The time doubles with
-    // each try, up to the second number.
+    // made, the node tries again after this many seconds. After the time in
+    // routing.restart_window, it doubles with each try, up to the second number.
     redial_delay_min: 1,
     redial_delay_max: 60,
 
@@ -149,30 +186,18 @@
     spam_protection: {
       message_limit: 20000,
       window_seconds: 10
-    },
-
-    peering: {
-      // Nodes that this one connects to, and stays connected to. The one at the
-      // other end has to have this node in its accept_from:
-      //   { url: 'wss://node.example.org:5874', urn: 'urn:vouchsafe:...' }
-      // It can also have a `credential`, a token that shows the other node why it
-      // should let us in, and `tokens`, the vouches that belong to it.
-      connect_to: [],
-
-      // Nodes that may connect to this one:
-      //   { urn: 'urn:vouchsafe:...' }
-      // A node can be in both lists. Then either one connects, and they keep one
-      // connection.
-      accept_from: [],
-
-      // Whether to ask the SuperActors about any other node that wants to connect
-      ask_superactor: false
     }
   },
 
   // Passing messages on to other nodes
   routing: {
     max_ttl: 32,                    // The most nodes that a message may cross
+
+    // When a peer is lost and there is no other way, messages wait for this many
+    // seconds, because the peer may only be restarting. After that, they are
+    // refused at once until it is back. 0: refuse them immediately
+    restart_window: 10,
+    max_waiting_bytes: 16777216,    // How much may wait for that. 0: nothing
 
     // When to tell other nodes that a way has changed, in seconds
     update_delay_min: 5,            // A random time between these two
@@ -188,6 +213,20 @@
     notice_wait: 60,                // How long another node may take to report
                                     // that a message could not be delivered
     max_pending_notices: 100000
+  },
+
+  // Memory for all messages that wait, in bytes. The queues of actors, peers and
+  // routes have limits of their own in the sections above.
+  queues: {
+    max_total_bytes: 268435456,     // In all queues together. 0: nothing ever waits
+
+    // How much a connection gets at a time. What it has can no longer be dropped,
+    // but with too little, a fast connection is not used fully.
+    max_in_socket_bytes: 65536,
+
+    // For messages of the node itself, which are never dropped. An actor or peer
+    // that leaves this much unread is disconnected.
+    max_urgent_bytes: 16777216
   },
 
   logging: {

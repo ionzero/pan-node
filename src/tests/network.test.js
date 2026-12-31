@@ -39,9 +39,8 @@ describe('A network of nodes', function() {
 
         for (const node of [c, b, a]) {
             await node.start();
-            const dialedPeers = node.config.peer_server.peering.connect_to;
-            for (const { urn } of dialedPeers) {
-                await node.waitForOutput(new RegExp(`${urn} connected`));
+            for (const nodeId of node.config.peer_server.connect_to ?? []) {
+                await node.waitForOutput(new RegExp(`${nodeId} connected`));
             }
         }
 
@@ -82,15 +81,12 @@ describe('A network of nodes', function() {
         await new Promise((resolve) => relay.listen(0, resolve));
         breakConnection = () => sockets.forEach((socket) => socket.destroy());
 
-        approve(to, from.urn);
-        from.config.peer_server.peering.connect_to.push({
-            url: `ws://localhost:${relay.address().port}`,
-            urn: to.urn
-        });
+        approve(to, from);
+        dial(from, to, `ws://localhost:${relay.address().port}`);
     }
 
     function connect(from, to) {
-        approve(to, from.urn);
+        approve(to, from);
         dial(from, to);
     }
 
@@ -178,10 +174,10 @@ describe('A network of nodes', function() {
 
         // A and C are connected, and both know the way over B too. Now the
         // direct connection breaks without either node stopping.
-        await a.waitForOutput(new RegExp(`${c.urn} connected`));
-        await b.waitForOutput(new RegExp(`${c.urn} connected`));
+        await a.waitForOutput(new RegExp(`${c.nodeId} connected`));
+        await b.waitForOutput(new RegExp(`${c.nodeId} connected`));
         breakConnection();
-        await a.waitForOutput(new RegExp(`${c.urn} disconnected`));
+        await a.waitForOutput(new RegExp(`${c.nodeId} disconnected`));
 
         alice.send({ type: 'direct', ttl: 8, to: { node_id: carol.nodeId, conn_id: carol.connId }, payload: 'over B' });
         const { packet } = await carol.waitForMessage('a direct message', isDirect);

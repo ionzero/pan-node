@@ -1,0 +1,22 @@
+// Example of actors.json5: who may log in to this node as an actor.
+//
+// After a change, send SIGHUP to the node. Actors that are logged in stay, and
+// the new rules count from their next login.
+{
+  // true: anyone with a Vouchsafe identity. The rest of the rules then do not
+  // matter.
+  allow_anyone: false,
+
+  // These may log in, and also those that they vouch for.
+  allowed: [
+    // 'urn:vouchsafe:alice.…',
+  ],
+
+  // Whether to ask the SuperActors about everyone else (see SuperActors.md)
+  ask_superactor: false,
+
+  // Whether actors may ping other nodes, and see which node a message did not
+  // get past. That shows how the network is built. true, false, or a list of
+  // the actors that may: ['urn:vouchsafe:…']
+  allow_remote_ping: false
+}

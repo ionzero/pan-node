@@ -128,6 +128,14 @@ The seen-message cache stops duplicates and quick replays. An application that m
 
 ---
 
+## What a Seal Does Not Do
+
+A seal keeps the nodes **on the way** from reading a message. It is only as good as the key, and the key comes from an advertisement that others pass on. A node on the way that pretends to be the destination, with a key of its own, can read what is sealed to it. The destination's entry in the list of known nodes prevents that (see `NodeAdvertisement.md`).
+
+The destination's own node opens the message, so it can always read it. An application that needs more than this encrypts for the other actor itself.
+
+---
+
 ## Keys
 
 Key rotation is described in `NodeAdvertisement.md`. The operator chooses how often keys change, and can force a change at any time.

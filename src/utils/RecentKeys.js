@@ -8,14 +8,13 @@ export class RecentKeys {
     #addedAt = new Map();
 
     /**
-     * @param {object} options
-     * @param {number} options.keepSeconds
-     * @param {number} options.maxCount - Above this, the oldest are forgotten
+     * @param {object} limits - Looked up each time, so they can change.
+     * @param {number} limits.keepSeconds
+     * @param {number} limits.maxCount - Above this, the oldest are forgotten
      *   early.
      */
-    constructor({ keepSeconds, maxCount }) {
-        this.keepMs = keepSeconds * 1000;
-        this.maxCount = maxCount;
+    constructor(limits) {
+        this.limits = limits;
     }
 
     get size() {
@@ -37,9 +36,10 @@ export class RecentKeys {
     }
 
     #forgetOld(now) {
+        const { keepSeconds, maxCount } = this.limits;
         for (const [key, addedAt] of this.#addedAt) {
-            const isExpired = now - addedAt > this.keepMs;
-            const isFull = this.#addedAt.size >= this.maxCount;
+            const isExpired = now - addedAt > keepSeconds * 1000;
+            const isFull = this.#addedAt.size >= maxCount;
             if (!isExpired && !isFull) {
                 return;
             }

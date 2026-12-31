@@ -39,7 +39,7 @@ export function initialize() {
             existing.close();
         }
         links.set(link.remoteNodeId, link);
-        log.info(`[node] Peer ${link.remoteUrn} connected (${link.role})`);
+        log.info(`[node] Peer ${link.remoteNodeId} connected (${link.role}), as ${link.remoteUrn}`);
         tellListeners('connected', link);
         return true;
     }
@@ -71,7 +71,10 @@ export function initialize() {
         if (links.get(link.remoteNodeId) === link) {
             links.delete(link.remoteNodeId);
             panCore.use('routing').peerDisconnected(link);
-            log.info(`[node] Peer ${link.remoteUrn} disconnected`);
+            // Routing knows by now that this way is gone, so what was waiting for
+            // this peer finds another one.
+            link.end();
+            log.info(`[node] Peer ${link.remoteNodeId} disconnected`);
             tellListeners('disconnected', link);
         }
     }

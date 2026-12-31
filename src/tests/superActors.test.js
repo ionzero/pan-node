@@ -227,7 +227,7 @@ describe('SuperActors', function() {
         const node = await (await makeNode()).start();
         const superActor = await logIn(node);
         const seal = async (aud) => {
-            const content = { command: 'accept', urn: 'urn:vouchsafe:late.abc' };
+            const content = { command: 'accept', node_id: randomUUID(), urns: ['urn:vouchsafe:late.abc'] };
             const iat = Math.floor(Date.now() / 1000);
             const { envelope } = await createEnvelope(identity, { aud, purpose: PEERS, iat, content });
             return { msg_type: 'control_plane', ...envelope };
@@ -243,7 +243,7 @@ describe('SuperActors', function() {
     describe('on different nodes', () => {
         async function connectTwoNodes(settingsOfA, settingsOfB) {
             const [nodeA, nodeB] = [await makeNode(settingsOfA), await makeNode(settingsOfB)];
-            approve(nodeB, nodeA.urn);
+            approve(nodeB, nodeA);
             dial(nodeA, nodeB);
             await nodeB.start();
             await nodeA.start();

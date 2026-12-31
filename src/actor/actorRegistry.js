@@ -16,6 +16,7 @@ export async function initialize() {
     function unregisterActor(connId) {
         clearTimeout(removalTimers.get(connId));
         removalTimers.delete(connId);
+        actors.get(connId)?.end();
         actors.delete(connId);
     }
 
@@ -66,6 +67,9 @@ export async function initialize() {
             clearTimeout(timer);
         }
         removalTimers.clear();
+        for (const conn of actors.values()) {
+            conn.end();
+        }
         actors.clear();
     }
 

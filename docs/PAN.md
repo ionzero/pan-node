@@ -220,6 +220,14 @@ actor.send_direct(address, { text: 'Are you there?' }, { notify_on_fail: true })
 
 Hearing nothing does not mean that it arrived. Only an answer from the other actor shows that.
 
+Your node keeps messages for your actor when it is slow, or loses its connection for a few seconds. If there are too many, or it takes too long, the oldest are dropped, and you hear how many:
+
+```js
+actor.on('messages_dropped', ({ count }) => {
+    console.log(`We missed ${count} messages`);
+});
+```
+
 ### Ask the group, get direct answers
 
 This is how you find a service without a directory. Ask the group, and whoever can help answers you directly.
@@ -319,6 +327,31 @@ async function showSignedMessage({ group, message }) {
 
 `claims.iss` is the sender's URN. It contains a hash of their public key, so you can check it offline and need no account system. Anyone who sees a token can send the same one again. If a repeat would do harm, remember each token's `jti` and ignore those you have seen.
 
+### Trusting a node
+
+In the example above, the application knows the URN of its node. That gets in the way if there are many nodes, or if they change their keys. The operator can then vouch for them. Each node shows that to your actor when it connects, and you check whether it comes from an operator you trust:
+
+```js
+import { validateTrustChain, validateVouchToken } from 'vouchsafe';
+
+// Whom we trust, and what for. You and the operator agree on the purpose.
+const PURPOSE = 'example-chat-node';
+const trustedIssuers = { [OPERATOR_URN]: [PURPOSE] };
+
+async function trust(node) {
+    if (!node.verified || !node.credential) {
+        return false;
+    }
+    // The credential has to be the node's own, and not copied from another one.
+    const claims = await validateVouchToken(node.credential);
+    if (claims.iss !== node.urn) {
+        return false;
+    }
+    const result = await validateTrustChain(node.tokens, node.credential, trustedIssuers, [PURPOSE]);
+    return result.valid;
+}
+```
+
 ---
 
 ## What PAN Promises, and What It Doesn't
@@ -342,8 +375,10 @@ PAN tries to reveal as little as possible while still delivering messages. It is
 | --------------------------------- | ----------------------------------------- | ------------------------------------------- |
 | **Your own node**                 | Everything                                | Everything, and which groups you join        |
 | **The receiver's node**           | Everything                                | Everything                                   |
-| **Nodes in between**              | Which two nodes, not which actors or what | The message, and the address it came from    |
+| **Nodes in between**              | Which two nodes, not which actors or what* | The message, and the address it came from   |
 | **A neighbor of your node**       | The same as nodes in between              | That your node wants a group, not whether the member is yours or further away |
+
+\* Unless one of them pretends to be the receiver's node. Your node can only notice that if its operator has the real one in the list of known nodes (see `NodeAdvertisement.md`).
 
 So:
 

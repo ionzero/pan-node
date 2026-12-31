@@ -67,6 +67,11 @@ export function initializeLogger(config = {}) {
   }
 }
 
+/** Changes which messages are written, from now on. */
+export function setLogLevel(level) {
+  getLogger().level = level;
+}
+
 export function getLogger() {
   if (!loggerInstance) {
     throw new Error('Logger not initialized. Call initializeLogger(config) before use.');

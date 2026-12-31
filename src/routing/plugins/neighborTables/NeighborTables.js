@@ -35,13 +35,13 @@ export class NeighborTables extends NodeRoutingPlugin {
      * @param {object} host - See RoutingPlugin.js.
      * @param {object} options
      * @param {object} options.advertisements - See Advertisements.js.
-     * @param {object} [options.settings]
+     * @param {object} [options.settings] - Looked up each time, so they can change.
      * @param {object} [options.timers] - For tests that cannot wait an hour.
      */
     constructor(host, { advertisements, settings, timers = globalThis }) {
         super(host);
         this.advertisements = advertisements;
-        this.settings = { ...DEFAULT_SETTINGS, ...settings };
+        this.settings = settings ?? DEFAULT_SETTINGS;
         this.timers = timers;
         this.table = new RouteTable(host.nodeId, this.settings.maxRouteLength);
     }
@@ -51,7 +51,8 @@ export class NeighborTables extends NodeRoutingPlugin {
     }
 
     connectionForNode(nodeId, except) {
-        return this.table.findBest(nodeId, except);
+        // A node that we do not believe does not exist for us.
+        return this.advertisements.get(nodeId) === null ? null : this.table.findBest(nodeId, except);
     }
 
     onPeerConnect(link) {
@@ -78,7 +79,9 @@ export class NeighborTables extends NodeRoutingPlugin {
         this.#peers.delete(link);
 
         // From here on, packets take another way if there is one.
-        for (const nodeId of this.table.removePeer(link)) {
+        const nodeIds = this.table.removePeer(link);
+        this.host.routesLost(nodeIds);
+        for (const nodeId of nodeIds) {
             this.#reviewAll(nodeId, { lostConnection: true });
         }
     }
@@ -118,11 +121,15 @@ export class NeighborTables extends NodeRoutingPlugin {
                 continue;
             }
             // Without the advertisement, we do not know that this node exists.
-            if (marks.length > 0 && this.advertisements.get(nodeId) === null) {
+            // Routes to one that we do not believe are kept, in case that changes.
+            if (marks.length > 0 && !this.advertisements.has(nodeId)) {
                 log.debug(`[routing] Ignoring a route to the unknown node ${nodeId}`);
                 continue;
             }
             this.table.setRoute(link, nodeId, marks);
+            if (marks.length === 0) {
+                this.host.routesLost([nodeId]);
+            }
             this.#reviewAll(nodeId);
         }
     }
@@ -130,6 +137,12 @@ export class NeighborTables extends NodeRoutingPlugin {
     /** This node has a new key, so everyone needs its new advertisement. */
     onOwnAdvertisement() {
         this.#passOnAdvertisement(this.host.nodeId);
+    }
+
+    onKnownNodesChanged() {
+        for (const nodeId of this.table.getNodeIds()) {
+            this.#reviewAll(nodeId);
+        }
     }
 
     /** Sends an advertisement to every peer that may send packets to the node. */

@@ -17,7 +17,7 @@ describe('Redialing a peer', function() {
             b = await makePeerNode();
             a.config.peer_server.redial_delay_min = 0.2;
             b.config.peer_server.redial_delay_min = 0.2;
-            approve(b, a.urn);
+            approve(b, a);
             dial(a, b);
         });
 
@@ -44,7 +44,7 @@ describe('Redialing a peer', function() {
         });
 
         it('keeps one connection when both dial', async () => {
-            approve(a, b.urn);
+            approve(a, b);
             dial(b, a);
             await b.start();
             await a.start();
@@ -91,7 +91,8 @@ describe('Redialing a peer', function() {
                 },
                 isConnected: () => isConnected,
                 minDelay: 1000,
-                maxDelay: 5000
+                maxDelay: 5000,
+                restartWindow: 0
             });
             dialer.start();
         });
@@ -109,6 +110,37 @@ describe('Redialing a peer', function() {
                 runTimer();
             }
             assert.deepEqual(delays, [1000, 2000, 4000, 5000, 5000]);
+        });
+
+        it('no longer each time while the peer may only be restarting', () => {
+            dialer.options.restartWindow = 10000;
+            const realNow = performance.now;
+            const now = realNow.call(performance);
+            for (const seconds of [1, 4, 9, 11, 13, 17]) {
+                performance.now = () => now + seconds * 1000;
+                fail();
+                runTimer();
+            }
+            performance.now = realNow;
+            assert.deepEqual(delays, [1000, 1000, 1000, 1000, 2000, 4000]);
+        });
+
+        it('briefly again after the peer was connected to us', () => {
+            dialer.options.restartWindow = 10000;
+            const realNow = performance.now;
+            const now = realNow.call(performance);
+            fail();
+            performance.now = () => now + 100 * 1000;
+            isConnected = true;
+            runTimer();
+            isConnected = false;
+            performance.now = () => now + 105 * 1000;
+            runTimer();
+            fail();
+            runTimer();
+            fail();
+            performance.now = realNow;
+            assert.deepEqual(delays, [1000, 1000, 1000, 1000]);
         });
 
         it('a random part less, but at least half', () => {

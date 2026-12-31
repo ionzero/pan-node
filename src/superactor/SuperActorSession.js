@@ -6,6 +6,7 @@
 
 import { CONTROL_GROUP_ID, FLAGS, PURPOSES } from '@ionzero/pan-util';
 import { ActorSession } from '../actor/actorSession.js';
+import panCore from '../panCore.js';
 
 export class SuperActorSession extends ActorSession {
     /**
@@ -18,7 +19,6 @@ export class SuperActorSession extends ActorSession {
      */
     constructor(ws, config, onClose, { access, controlPlane }) {
         super(ws, config, onClose);
-        this.config = config;
         this.access = access;
         this.controlPlane = controlPlane;
         this.isExpelled = false;
@@ -30,6 +30,11 @@ export class SuperActorSession extends ActorSession {
 
     get isSuperActor() {
         return true;
+    }
+
+    // They manage peers, so they know this one anyway. It changes less often too.
+    get ownIdentity() {
+        return panCore.use('identity').peerSide;
     }
 
     get loginPurpose() {

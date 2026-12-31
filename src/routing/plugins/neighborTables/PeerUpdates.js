@@ -170,7 +170,8 @@ export class PeerUpdates {
     }
 
     #currentRoute(nodeId) {
-        return this.options.table.routeForPeer(nodeId, this.options.link);
+        const { table, link, advertisements } = this.options;
+        return advertisements.get(nodeId) === null ? [] : table.routeForPeer(nodeId, link);
     }
 }
 

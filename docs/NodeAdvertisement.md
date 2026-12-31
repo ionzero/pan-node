@@ -6,33 +6,41 @@ A node advertisement is a signed statement by a node: **this is who I am, and th
 
 It is a Vouchsafe attestation. Anyone can verify it without contacting the node, a server or a certificate authority.
 
-The advertisement is separate from routing. A routing plugin carries it, but does not define it, so changing plugins does not change node identity or encryption. In 1.0, nodes pass it to their peers along with their routes (see `NodeRouting.md`).
+The advertisement is separate from routing. A routing plugin carries it, but does not define it, so changing plugins does not change who a node is, or the encryption. In 1.0, nodes pass it to their peers along with their routes (see `NodeRouting.md`).
 
 ---
 
 ## Node IDs
 
-A node's ID is derived from its Vouchsafe URN:
+A node ID is a random UUID that the operator puts in the node's configuration. It is part of the address of every actor on the node, and other nodes use it to find the way. **It never changes**, not even when the node gets new keys.
 
-```text
-node_id = UUIDv5(PAN_ROOT_ID, urn)
-PAN_ROOT_ID = 219dd24f-63c4-5e35-b886-da1b21ecc0e0
-```
+An ID proves nothing by itself. A node proves who it is with a Vouchsafe identity, and every node decides for itself which URNs it believes for an ID:
 
-The full URN is used, label included. Anyone holding the advertisement can check that the ID belongs to its signer, so no node can claim another's ID.
+* An operator lists the nodes that they know, each with its ID and one or more URNs. An ID and a URN that belong together are a **pairing**.
+* **For a node in the list, only those URNs are ever believed**, whether it is connected directly or far away.
+* A direct peer MUST be in the list, with the right URN. The only exception is a peer that a SuperActor let in (see `SuperActors.md`). As long as it is connected, the URN that it logged in with is its pairing.
+* About other nodes, which it only hears of, the operator chooses:
 
-A node with a new identity has a new ID. This should be rare, because operators approve peers by URN.
+| `only_known_nodes` | A distant node that is not in the list                         |
+| ------------------ | -------------------------------------------------------------- |
+| `false` (default)  | Its advertisement is taken at face value                       |
+| `true`             | Does not exist: no route to it is used, or passed on to others |
 
-### Changing identity
+**Face value means that any node on the way could pretend to be a distant one.** It would then receive the messages for that node, and could read them. This is a decision about how much to trust the network. Nodes that matter can be put in the list, even if they never connect directly.
 
-A node can change identity gradually, with no protocol support:
+The list says only who the nodes are, and where they can be reached. Which of them a node connects to, and which it accepts, is a setting of its own. So all nodes of an operator can share one list, and a node ignores its own entry. Entries for nodes that never connect directly are normal.
 
-1. It runs both identities and advertises both node IDs.
-2. New actors connect under the new ID.
-3. Existing actors keep the old ID until they leave.
-4. The node retires the old identity.
+### Changing the key of a node
 
-The old identity can vouch for the new one, so that peers know the change is genuine.
+1. The operators of its peers, and all others who have it in their lists, add the new URN next to the old one.
+2. The node starts to use the new identity. Its ID and all addresses stay the same.
+3. The others remove the old URN.
+
+A node logs it when a distant node that is not in its list has another URN than before. That can be right, but it can also be someone else.
+
+### Two nodes with one ID
+
+That is a mistake, most likely a copied configuration. Messages then go to one or the other. A node that hears of its own ID with another URN MUST NOT accept it, and SHOULD tell its operator.
 
 ---
 
@@ -44,7 +52,7 @@ Alongside the standard Vouchsafe fields, the token carries:
 | ------------- | -------- | ------------------------------------------------ |
 | `purpose`     | yes      | `pan-node-advertisement`                         |
 | `adv_version` | yes      | Version of this format. `1` for this document    |
-| `node_id`     | yes      | Derived from the URN, as above                   |
+| `node_id`     | yes      | The node's ID, as above                          |
 | `sequence`    | yes      | Goes up with every new advertisement, such as a key change |
 | `keys`        | yes      | Encryption keys the node accepts, preferred first |
 
@@ -106,7 +114,7 @@ PAN nodes may have no correct clock, so advertisements do not depend on one.
 * `iat` MUST NOT be used to decide whether an advertisement is valid.
 * The highest `sequence` is the newest advertisement.
 
-A node MUST save its sequence number together with its identity, and MUST NOT reuse a lower one after a restart. Saving a number somewhat ahead of the current one avoids writing to disk each time.
+A node MUST save its sequence number, also when its identity changes, and MUST NOT reuse a lower one after a restart. Saving a number somewhat ahead of the current one avoids writing to disk each time.
 
 If the saved number is lost, a node SHOULD go on from the current time in seconds. That is higher than any number it can have used, unless its clock was once wrong. The clock is only for this case, and never lowers the number.
 
@@ -118,10 +126,12 @@ A receiver accepts an advertisement only if:
 
 1. The Vouchsafe token is valid.
 2. `purpose` is `pan-node-advertisement`.
-3. `node_id` matches the ID derived from the issuer's URN.
-4. `sequence` is higher than any it has seen from that node.
+3. `node_id` is a valid ID, and not that of the receiver itself.
+4. `sequence` is higher than that of the advertisement it has for this node ID.
 
-Verification shows that the node is who it says. It does not show that the node is trustworthy.
+It **believes** the advertisement if the issuer's URN is one of those that the node may have (see "Node IDs"). One that it does not believe has no effect. It never replaces one that is believed, and is replaced by it whatever the numbers are. The list can change at any time, so a node MAY keep such an advertisement in case it is believed later.
+
+None of this shows that the node is trustworthy.
 
 ---
 
@@ -136,6 +146,6 @@ A node replaces its encryption keys regularly, giving each a new `key_id`. It ke
 
 These settings belong to the operator, and each node may use its own.
 
-The operator can also force a rotation at any time. The reference node does this on `SIGHUP`, and then also loads a renewed certificate, but does not read its configuration again. The new key is advertised immediately.
+The operator can also force a rotation at any time. The reference node does this on `SIGHUP`, and then also reads its configuration and its certificate again. The new key is advertised immediately.
 
 How the keys are used is described in `SealedMessages.md`.

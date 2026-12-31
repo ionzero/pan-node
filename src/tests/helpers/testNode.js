@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const MAIN_FILE = fileURLToPath(new URL('../../main.js', import.meta.url));
@@ -32,33 +33,40 @@ export function findFreePort() {
 
 /**
  * Returns a configuration that works, for a test to change as it needs. TLS is
- * off, except in the tests that are about it.
+ * off, except in the tests that are about it. The content of the other two files,
+ * actors.json5 and peers.json5, belongs to the TestNode.
  */
 export async function makeConfig() {
     return {
-        identity: { identity_file: IDENTITY_FILE },
+        identity: {
+            node_id: randomUUID(),
+            peer_identity_file: IDENTITY_FILE,
+            actor_identity_file: IDENTITY_FILE
+        },
         tls: { enabled: false },
         actor_server: { port: await findFreePort() },
-        peer_server: { port: await findFreePort() },
-        actor_auth_manager: {
-            methods: {
-                local: { type: 'local', allow_untrusted_actors: true }
-            }
-        }
+        peer_server: { port: await findFreePort() }
     };
 }
 
 export class TestNode {
     constructor(config, { mainFile = MAIN_FILE } = {}) {
         this.config = config;
+        this.actors = { allow_anyone: true };
+        this.peers = { known: [] };
         this.mainFile = mainFile;
         this.output = '';
         this.exitCode = null;
         this.directory = fs.mkdtempSync(path.join(os.tmpdir(), 'pan-node-test-'));
     }
 
+    get nodeId() {
+        return this.config.identity.node_id;
+    }
+
+    /** The URN that other nodes know. By default, actors know the same one. */
     get urn() {
-        const text = fs.readFileSync(this.config.identity.identity_file, 'utf-8');
+        const text = fs.readFileSync(this.config.identity.peer_identity_file, 'utf-8');
         return JSON.parse(text).urn;
     }
 
@@ -87,8 +95,7 @@ export class TestNode {
         if (this.config.identity) {
             this.config.identity.sequence_file ??= path.join(this.directory, 'sequence');
         }
-        const configFile = path.join(this.directory, 'config.json5');
-        fs.writeFileSync(configFile, JSON.stringify(this.config));
+        const configFile = this.writeFiles();
 
         // It may have been stopped before.
         this.exitCode = null;
@@ -129,10 +136,30 @@ export class TestNode {
         return this;
     }
 
+    /** Writes all three configuration files. Returns the name of the main one. */
+    writeFiles() {
+        const write = (name, content) => {
+            const file = path.join(this.directory, name);
+            fs.writeFileSync(file, JSON.stringify(content));
+            return file;
+        };
+        write('actors.json5', this.actors);
+        write('peers.json5', this.peers);
+        return write('config.json5', { actors_file: 'actors.json5', peers_file: 'peers.json5', ...this.config });
+    }
+
+    /** Lets the node read its files again, with whatever the test has changed. */
+    async reload() {
+        this.writeFiles();
+        const earlierLength = this.output.length;
+        this.process.kill('SIGHUP');
+        await this.waitForOutput(/Read the configuration again|Keeping the current settings/, earlierLength);
+    }
+
     /** Resolves when the node has written something that matches to its log. */
-    async waitForOutput(pattern) {
+    async waitForOutput(pattern, from = 0) {
         const deadline = Date.now() + OUTPUT_TIMEOUT_MS;
-        while (!pattern.test(this.output)) {
+        while (!pattern.test(this.output.slice(from))) {
             if (Date.now() > deadline) {
                 throw new Error(`Timed out waiting for ${pattern} in:\n${this.output}`);
             }

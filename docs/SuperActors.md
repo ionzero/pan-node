@@ -39,13 +39,15 @@ superactors: {
   // The highest TTL for what they send to the control group. 0: it never leaves
   // this node
   control_group_max_ttl: 0,
-  // Without this, it is the unix socket superactor.sock, next to the identity file
+  // Without this, it is the unix socket superactor.sock, next to the identity
+  // file for peers
   // listen: { socket_file: '/run/pan/superactor.sock' }
   // listen: { host: '127.0.0.1', port: 5296 }
 }
 ```
 
 * Access is granted only here. No command can change it.
+* The operator can change the list while the node runs. A SuperActor that has lost a purpose is disconnected, and can come back with what it still has.
 * If `allowed` is empty, the node does not listen for SuperActors at all.
 * Each SuperActor should have an identity of its own. A lockout (see Violations) then affects only one of them.
 
@@ -63,6 +65,7 @@ SuperActors have their own listener, separate from actors and peers.
 
 The login is the one in `Handshake.md`, with these differences:
 
+* The node uses its identity for peers.
 * The login token has the purpose `pan-superactor-login`. No other listener accepts it, and this one accepts no other.
 * Only identities in `allowed` are admitted. Credentials and vouches are not used.
 * `auth.ok` contains `purposes`, all that are granted, and `control_group_max_ttl`.
@@ -156,7 +159,7 @@ The `content` of an answer has a `status`:
 | `unknown_purpose`   | `error`    | The node has no such purpose, or not this version      |
 | `invalid_content`   | `error`    |                                                        |
 
-None of these closes the connection. There is no command to read the configuration.
+None of these closes the connection.
 
 ---
 
@@ -272,10 +275,10 @@ Handshakes do not use the time at all. Their freshness comes from nonces.
 
 ## Approving Logins
 
-By default, the configuration alone decides who can log in. The operator can add "ask a SuperActor" as a further method, separately for actors and for peers.
+By default, the configuration alone decides who can log in. The operator can let the node ask a SuperActor about others, separately for actors and for peers.
 
 1. Whoever the configuration admits gets in, without a question.
-2. For anyone else, the node asks the connected SuperActors that have the purpose for this and have said that they are ready. The question contains the URN, and the credential and tokens from the login.
+2. For anyone else, the node asks the connected SuperActors that have the purpose for this and have said that they are ready. The question contains the URN, for a peer also the node ID that it claims, and the credential and tokens from the login.
 3. One yes is enough.
 4. A no from all of them, no answer within `answer_timeout`, 5 seconds by default, or nobody to ask means that the login is refused.
 
@@ -288,6 +291,7 @@ The node does not evaluate the credentials of a peer itself. What they mean is b
 ## What a SuperActor Leaves Behind
 
 * What it configured stays in effect when it disconnects, until it is changed or the node restarts. It is not written to the configuration.
+* If the operator changes the configuration while the node runs, that wins too. The limits go back to those in the files, and nodes that were added stay.
 * After a node restarts, SuperActors connect again and configure it again. Their own logins depend only on the configuration, so this always works.
 
 ---
@@ -300,6 +304,7 @@ The node does not evaluate the credentials of a peer itself. What they mean is b
 | -------------------- | ------------------------------------------------------------- |
 | `pan-node:peers:v1`  | Which nodes may connect, which to connect to, and who is connected |
 | `pan-node:admit:v1`  | Questions about logins, and the answers                       |
+| `pan-node:limits:v1` | Limits and timeouts                                           |
 
 Later: `pan-node:status:v1` for monitoring, with totals and never packets, and `pan-node:routes:v1` for asking the core to change its routing table.
 
@@ -313,6 +318,6 @@ Node A runs a network join manager and accepts messages from `peers`. Node C wan
 2. A asks its join manager, which looks at the credential and says yes. C is now a peer of A.
 3. C's SuperActor sends to the control group with a TTL of 1: "I am new here, and this is what I can offer." The join manager hears it and answers with a directed message.
 4. The join manager decides that C belongs next to node D. It asks D's manager, which it knows already, and that one tells D to accept C.
-5. The join manager sends C's SuperActor the address and URN of D, and that one tells C to connect to it.
+5. The join manager sends C's SuperActor the address, node ID and URN of D, and that one tells C to connect to it.
 
 Every node was configured only by its own SuperActor. No ordinary actor took part, and the peer handshake proved who C is.

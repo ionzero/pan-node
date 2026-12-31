@@ -8,26 +8,14 @@
 
 import { createHash } from 'crypto';
 import WebSocket, { WebSocketServer } from 'ws';
-import { MAX_PACKET_SIZE, nodeIdForUrn } from '@ionzero/pan-util';
+import { MAX_PACKET_SIZE } from '@ionzero/pan-util';
 import panCore from '../panCore.js';
+import { isUsableNodeId } from '../utils/checks.js';
 import { log } from '../utils/log.js';
-import { DEFAULT_PEER_LIMITS } from '../utils/messageLimits.js';
 import { createWebServer, refuseConnection, startListening, stopListening } from '../utils/webSocketServer.js';
 import { PeerDialer } from './PeerDialer.js';
 import { PeerList } from './PeerList.js';
 import { PeerSession } from './peerSession.js';
-
-const DEFAULT_CONFIG = {
-    port: 5874,
-    connect_timeout: 3,     // Seconds to send the helo
-    auth_timeout: 10,       // Seconds to log in after that
-    max_connections: 1000,
-    ping_interval: 30,      // Seconds of silence before asking whether a peer is there
-    silence_timeout: 90,    // Seconds of silence before giving up on it
-    redial_delay_min: 1,    // Seconds before connecting again to a lost peer
-    redial_delay_max: 60,   // The delay doubles with each try, up to this
-    max_added_peers: 1000   // How many nodes SuperActors can add
-};
 
 /**
  * Returns what this TLS connection shows about the other side, for
@@ -47,21 +35,48 @@ function describeLink(socket, url) {
     };
 }
 
-export async function initialize(userConfig = {}) {
-    const config = {
-        ...DEFAULT_CONFIG,
-        ...userConfig,
-        spam_protection: { ...DEFAULT_PEER_LIMITS, ...userConfig.spam_protection }
-    };
-    const peering = config.peering ?? {};
-    const peerList = new PeerList({ peering, maxAdded: config.max_added_peers, createDialer });
+/**
+ * @param {object} config - The section `peer_server`.
+ * @param {object} options
+ * @param {object} options.peers - The settings in peers.json5.
+ * @param {object} options.routingConfig - The section `routing`.
+ */
+export async function initialize(config, { peers, routingConfig }) {
+    const peerRegistry = panCore.use('peerRegistry');
+    const peerList = new PeerList({
+        ownNodeId: panCore.getNodeId(),
+        peers,
+        config,
+        createDialer,
+        getLinks: () => peerRegistry.getAllPeers(),
+        getLink: (nodeId) => peerRegistry.getPeer(nodeId),
+        disconnect: (link) => {
+            log.info(`[node] Disconnecting ${link.remoteUrn}: it is not in the list of peers any more`);
+            peerRegistry.removePeer(link);
+            link.close();
+        },
+        onPairingsChanged: () => panCore.use('routing').knownNodesChanged()
+    });
 
-    /** Decides whether a node may connect to us. `login` is its message. */
-    async function isAdmitted(urn, login) {
-        if (peerList.isAccepted(urn)) {
+    /**
+     * Decides whether a node may connect to us.
+     *
+     * @param {string} nodeId - What it says.
+     * @param {string} urn - Who it is. That is proven already.
+     * @param {object} login - Its message.
+     */
+    async function isAdmitted(nodeId, urn, login) {
+        if (nodeId === panCore.getNodeId()) {
+            log.error(`[node] ${urn} uses the ID of this node. Was a configuration copied?`);
+            return false;
+        }
+        if (peerList.isAccepted(nodeId, urn)) {
             return true;
         }
-        return peering.ask_superactor === true && panCore.use('admitCommands').ask('peer', urn, login);
+        if (!config.ask_superactor || !isUsableNodeId(nodeId) || !peerList.isUndecided(nodeId, urn)) {
+            return false;
+        }
+        return panCore.use('admitCommands').ask('peer', urn, login, { node_id: nodeId });
     }
 
     const webServer = createWebServer(panCore.use('certificate'));
@@ -83,8 +98,9 @@ export async function initialize(userConfig = {}) {
         log.error(`[node] Server error: ${error.message}`);
     });
 
-    function dial(peer) {
-        const { url } = peer;
+    /** Connects to a node once. `entry` is from PeerList.js. */
+    function dial(entry) {
+        const { url } = entry;
         const ws = new WebSocket(url, {
             maxPayload: MAX_PACKET_SIZE,
             // A host that is gone may not even refuse the connection.
@@ -99,17 +115,17 @@ export async function initialize(userConfig = {}) {
         ws.on('upgrade', (response) => {
             link = describeLink(response.socket, url);
         });
-        ws.on('open', () => session.logIn(peer, link));
+        ws.on('open', () => session.logIn(entry, link));
         return ws;
     }
 
-    function createDialer(peer) {
-        const nodeId = nodeIdForUrn(peer.urn);
+    function createDialer(entry) {
         return new PeerDialer({
-            dial: () => dial(peer),
-            isConnected: () => Boolean(panCore.use('peerRegistry').getPeer(nodeId)?.isOpen()),
-            minDelay: config.redial_delay_min * 1000,
-            maxDelay: config.redial_delay_max * 1000
+            dial: () => dial(entry),
+            isConnected: () => Boolean(peerRegistry.getPeer(entry.nodeId)?.isOpen()),
+            get minDelay() { return config.redial_delay_min * 1000; },
+            get maxDelay() { return config.redial_delay_max * 1000; },
+            get restartWindow() { return routingConfig.restart_window * 1000; }
         });
     }
 
@@ -122,11 +138,13 @@ export async function initialize(userConfig = {}) {
         peerList,
         shutdown: async () => {
             peerList.stop();
+            // Those that we dialed. stopListening() closes the others.
+            peerRegistry.getAllPeers().forEach((link) => link.close());
             await stopListening(webServer, wss);
         },
         getStatus: () => ({
             port: config.port,
-            connectedPeers: panCore.use('peerRegistry').getPeerCount()
+            connectedPeers: peerRegistry.getPeerCount()
         })
     };
 }

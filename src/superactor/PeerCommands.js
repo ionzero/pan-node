@@ -5,12 +5,11 @@
 
 import panCore from '../panCore.js';
 import { PeerListError } from '../node/PeerList.js';
-import { isVouchsafeUrn, isWebSocketUrl } from '../utils/checks.js';
+import { MAX_TOKENS, isTokenList, isUrnList, isUsableNodeId, isWebSocketUrl } from '../utils/checks.js';
 import { CommandError, invalidContent } from './CommandError.js';
 
 // Node.js cannot wait or count much longer, and nobody needs to.
 const MAX_SECONDS = 10 * 365 * 24 * 3600;
-const MAX_TOKENS = 50;
 
 export class PeerCommands {
     purpose = 'pan-node:peers:v1';
@@ -39,47 +38,47 @@ export class PeerCommands {
         }
     }
 
-    #accept({ urn, seconds = null }) {
-        checkPeerUrn(urn);
+    #accept({ node_id: nodeId, urns, seconds = null }) {
+        checkPeer(nodeId, urns);
         const isValidTime = seconds === null || (Number.isFinite(seconds) && seconds > 0 && seconds <= MAX_SECONDS);
         if (!isValidTime) {
             throw invalidContent('`seconds` must be a number above 0');
         }
-        changePeerList((peerList) => peerList.accept(urn, seconds));
+        changePeerList((peerList) => peerList.accept(nodeId.toLowerCase(), urns, seconds));
     }
 
-    #connect({ urn, url, credential, tokens }) {
-        checkPeerUrn(urn);
+    #connect({ node_id: nodeId, urns, url, credential, tokens }) {
+        checkPeer(nodeId, urns);
         if (!isWebSocketUrl(url)) {
             throw invalidContent('`url` must start with ws:// or wss://');
         }
         if (credential !== undefined && typeof credential !== 'string') {
             throw invalidContent('`credential` must be a token');
         }
-        const isTokenList = Array.isArray(tokens) && tokens.length <= MAX_TOKENS
-            && tokens.every((token) => typeof token === 'string');
-        if (tokens !== undefined && !isTokenList) {
+        if (tokens !== undefined && !isTokenList(tokens)) {
             throw invalidContent(`\`tokens\` must be a list of at most ${MAX_TOKENS} tokens`);
         }
-        changePeerList((peerList) => peerList.connect({ urn, url, credential, tokens }));
+        changePeerList((peerList) => peerList.connect(nodeId.toLowerCase(), urns, url, { credential, tokens }));
     }
 
-    #remove({ urn }) {
-        checkPeerUrn(urn);
-        changePeerList((peerList) => peerList.remove(urn));
+    #remove({ node_id: givenId }) {
+        checkNodeId(givenId);
+        const nodeId = givenId.toLowerCase();
+        changePeerList((peerList) => peerList.remove(nodeId));
         // Also if it was here only because someone approved its login.
-        findLink(urn)?.close();
+        panCore.use('peerRegistry').getPeer(nodeId)?.close();
     }
 
     /** Every node that we know of, connected or not. */
     #describePeers() {
         const descriptions = new Map();
         for (const description of panCore.use('nodeServer').peerList.describe()) {
-            descriptions.set(description.urn, { ...description, connected: false });
+            descriptions.set(description.node_id, { ...description, connected: false });
         }
         for (const link of panCore.use('peerRegistry').getAllPeers()) {
-            const known = descriptions.get(link.remoteUrn) ?? { accept: false, in_config: false };
-            descriptions.set(link.remoteUrn, { ...known, ...describeLink(link), connected: true });
+            const { remoteNodeId: nodeId } = link;
+            const known = descriptions.get(nodeId) ?? { urns: [link.remoteUrn], accept: false, in_config: false };
+            descriptions.set(nodeId, { ...known, ...describeLink(link), connected: true });
         }
         return [...descriptions.values()];
     }
@@ -96,20 +95,22 @@ export class PeerCommands {
 }
 
 function describeLink({ remoteUrn, remoteNodeId, role }) {
-    return { urn: remoteUrn, node_id: remoteNodeId, direction: role };
+    return { node_id: remoteNodeId, urn: remoteUrn, direction: role };
 }
 
-function findLink(urn) {
-    const links = panCore.use('peerRegistry').getAllPeers();
-    return links.find((link) => link.remoteUrn === urn);
-}
-
-function checkPeerUrn(urn) {
-    if (!isVouchsafeUrn(urn)) {
-        throw invalidContent('`urn` must be the Vouchsafe URN of a node');
+function checkPeer(nodeId, urns) {
+    checkNodeId(nodeId);
+    if (!isUrnList(urns)) {
+        throw invalidContent('`urns` must be a list with at least one Vouchsafe URN');
     }
-    if (urn === panCore.use('identity').urn) {
-        throw invalidContent('`urn` is this node itself');
+}
+
+function checkNodeId(nodeId) {
+    if (!isUsableNodeId(nodeId)) {
+        throw invalidContent('`node_id` must be the UUID of a node');
+    }
+    if (nodeId.toLowerCase() === panCore.getNodeId()) {
+        throw invalidContent('`node_id` is this node itself');
     }
 }
 

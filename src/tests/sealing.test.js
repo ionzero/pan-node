@@ -76,7 +76,7 @@ describe('Sealed messages', () => {
 
     beforeEach(() => {
         const nodeId = randomUUID();
-        keys = new NodeKeys(1000);
+        keys = new NodeKeys({ key_grace: 1 });
         const { id, public: publicKey } = keys.current;
         const advertisement = { keys: [{ key_id: id, public: publicKey }] };
         sender = new Sealer({ get: (id) => (id === nodeId ? advertisement : null) });

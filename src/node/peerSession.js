@@ -14,8 +14,7 @@ import {
     PURPOSES,
     decodeJsonPayload,
     decodePacket,
-    encodePacket,
-    nodeIdForUrn
+    encodePacket
 } from '@ionzero/pan-util';
 import panCore from '../panCore.js';
 import { IncomingHandshake } from '../handshake/incomingHandshake.js';
@@ -46,8 +45,8 @@ export class PeerSession {
         this.link = null;
 
         this.keepAlive = new KeepAlive({
-            pingInterval: config.ping_interval * 1000,
-            timeout: config.silence_timeout * 1000,
+            get pingInterval() { return config.ping_interval * 1000; },
+            get timeout() { return config.silence_timeout * 1000; },
             sendPing: () => this.sendControl('ping_request', {}),
             onSilent: () => {
                 log.warn(`[node] ${this.name} does not answer any more`);
@@ -82,24 +81,24 @@ export class PeerSession {
     /**
      * Waits for the other node to log in. For a connection that it dialed.
      *
-     * @param {(urn: string, login: object) => Promise<boolean>} isAdmitted
+     * @param {(nodeId: string, urn: string, login: object) => Promise<boolean>} isAdmitted
      */
     acceptLogin(isAdmitted) {
         this.handshake = new IncomingHandshake({
-            identity: panCore.use('identity'),
+            node: panCore.use('identity'),
+            identity: panCore.use('identity').peerSide,
             certificate: panCore.use('certificate'),
             loginPurpose: PURPOSES.PEER_LOGIN,
             heloTimeout: this.config.connect_timeout,
             loginTimeout: this.config.auth_timeout,
             send: (msgType, content) => this.sendControl(msgType, content),
             close: () => this.ws.close(),
-            // The address on its packets must be its own too.
-            isAdmitted: async (urn, login) => (
-                this.claimedNodeId === nodeIdForUrn(urn) && isAdmitted(urn, login)
-            ),
+            // Which node it says to be is in the address of its packets. Whether
+            // that node may have this URN is up to the list of peers.
+            isAdmitted: async (urn, login) => isAdmitted(this.claimedNodeId, urn, login),
             onLogin: (urn, login) => {
                 const protocols = panCore.use('routing').chooseFrom(login.routing);
-                const isAdded = this.addLink('inbound', urn, protocols);
+                const isAdded = this.addLink('inbound', this.claimedNodeId, urn, protocols);
                 if (!isAdded) {
                     const message = 'There is a connection between these nodes already';
                     return { refusal: { reason: 'unavailable', message } };
@@ -113,14 +112,14 @@ export class PeerSession {
     /**
      * Logs in to the other node. For a connection that this node dialed.
      *
-     * @param {object} peer - The node that should be there: its `urn`, and maybe
-     *   a `credential` and `tokens` to show it.
+     * @param {object} peer - The node that should be there: its `nodeId` and the
+     *   `urns` that it may have, and maybe a `credential` and `tokens` to show it.
      * @param {object|null} link - See OutgoingHandshake.
      */
-    logIn({ urn: expectedUrn, credential, tokens }, link) {
+    logIn({ nodeId, urns, credential, tokens }, link) {
         this.handshake = new OutgoingHandshake({
-            identity: panCore.use('identity'),
-            expectedUrn,
+            identity: panCore.use('identity').peerSide,
+            expected: { nodeId, urns },
             link,
             routing: panCore.use('routing').getOffer(),
             credential,
@@ -129,7 +128,7 @@ export class PeerSession {
             send: (msgType, content) => this.sendControl(msgType, content),
             close: () => this.ws.close(),
             onLogin: (urn, { routing: protocols }) => {
-                if (this.addLink('outbound', urn, protocols ?? { node: null, group: null })) {
+                if (this.addLink('outbound', nodeId, urn, protocols ?? { node: null, group: null })) {
                     this.startLink();
                 } else {
                     this.ws.close();
@@ -139,13 +138,15 @@ export class PeerSession {
     }
 
     /** Returns false if there is a better link to this peer already. */
-    addLink(role, urn, protocols) {
+    addLink(role, nodeId, urn, protocols) {
         const link = new WsPeerLink({
             ws: this.ws,
             role,
             remoteUrn: urn,
             protocols,
-            remoteNodeId: nodeIdForUrn(urn)
+            remoteNodeId: nodeId,
+            limits: this.config,
+            budget: panCore.use('queueBudget')
         });
         if (!panCore.use('peerRegistry').addPeer(link)) {
             return false;
@@ -287,6 +288,11 @@ export class PeerSession {
 
     closeWithWarning(reason) {
         log.warn(`[node] Closing the connection with ${this.name}: ${reason}`);
+        // The other side may take a while to agree. Messages should not wait for
+        // that before they take another way.
+        if (this.link) {
+            panCore.use('peerRegistry').removePeer(this.link);
+        }
         this.ws.close();
     }
 
@@ -294,13 +300,18 @@ export class PeerSession {
         // The caller of a handshake sends its helo without saying who it is.
         const isAnonymous = msgType === 'helo' && !content.helo_token;
 
-        this.ws.send(encodePacket({
+        const bytes = encodePacket({
             version: PAN_ENCODING_BINARY,
             type: 'node_control',
             ttl: 1,
             from: { node_id: isAnonymous ? NULL_ID : panCore.getNodeId(), conn_id: NULL_ID },
             to: { node_id: NULL_ID, conn_id: NULL_ID },
             payload: { ...content, msg_type: msgType }
-        }));
+        });
+        if (this.link) {
+            this.link.sendUrgent(bytes);
+        } else {
+            this.ws.send(bytes);
+        }
     }
 }

@@ -16,8 +16,9 @@ import path from 'path';
 import { fileURLToPath } from 'node:url';
 import { CONTROL_GROUP_ID } from '@ionzero/pan-util';
 import { loadConfig, prepareConfig, ConfigError } from './config.js';
-import { initializeLogger, log } from './utils/log.js';
+import { initializeLogger, log, setLogLevel } from './utils/log.js';
 import panCore from './panCore.js';
+import { LiveConfig } from './LiveConfig.js';
 import nodeIdentity from './nodeIdentity.js';
 import certificate from './certificate.js';
 import { Advertisements } from './advertisement/Advertisements.js';
@@ -33,18 +34,21 @@ import actorRegistry from './actor/actorRegistry.js';
 import actorAuthManager from './local/actorAuthManager.js';
 import { AdmitCommands } from './superactor/AdmitCommands.js';
 import { ControlPlane } from './superactor/ControlPlane.js';
+import { LimitCommands } from './superactor/LimitCommands.js';
 import { PeerCommands } from './superactor/PeerCommands.js';
 import { SuperActorAccess } from './superactor/SuperActorAccess.js';
 import superActorServer from './superactor/superActorServer.js';
+import { QueueBudget } from './utils/QueueBudget.js';
 
 let nodeStarted = false;
+let liveConfig = null;
 
 /**
  * Starts the PAN node. Loads config, initializes all subsystems,
  * and sets up global PAN object.
  * 
- * @param {Object|null} providedConfig - Use these settings instead of the config
- *   file. File names in them are relative to the current directory.
+ * @param {Object|null} providedConfig - Use these settings instead of those in
+ *   config.json5. File names in them are relative to the current directory.
  */
 async function startNode(providedConfig = null) {
   if (nodeStarted) {
@@ -52,9 +56,11 @@ async function startNode(providedConfig = null) {
     return;
   }
 
-  const config = providedConfig
+  liveConfig = new LiveConfig(providedConfig
     ? prepareConfig(providedConfig, process.cwd())
-    : loadConfig();
+    : loadConfig());
+  // Every part gets its own section of this, and keeps it (see defaults.js).
+  const config = liveConfig.current;
 
   log.info('🧠 Starting PAN Node...');
 
@@ -62,18 +68,24 @@ async function startNode(providedConfig = null) {
 
   const identity = await nodeIdentity.initialize(config.identity);
   panCore.setSubsystem('identity', identity);
-  log.info(`🪪  This node is ${identity.urn}`);
-  log.info(`   with node ID ${identity.nodeId}`);
+  log.info(`🪪  This node has the node ID ${identity.nodeId}`);
+  log.info(`   Other nodes know it as ${identity.peerSide.urn}`);
+  log.info(`   Actors know it as ${identity.actorSide.urn}`);
 
-  panCore.setSubsystem('certificate', await certificate.initialize(config.tls, identity.urn));
+  panCore.setSubsystem('certificate', await certificate.initialize(config.tls, identity.actorSide.urn));
+
+  panCore.setSubsystem('queueBudget', new QueueBudget(config.queues));
 
   // Initialize each subsystem with its respective config section
   log.info('🔧 Initializing registries...');
-  panCore.setSubsystem('peerRegistry', await peerRegistry.initialize(config.peer_registry || {}));
-  panCore.setSubsystem('actorRegistry', await actorRegistry.initialize(config.actor_registry));
+  panCore.setSubsystem('peerRegistry', await peerRegistry.initialize());
+  panCore.setSubsystem('actorRegistry', await actorRegistry.initialize());
 
   log.info('🔁 Initializing routing...');
-  const sequenceFile = config.identity.sequence_file ?? `${config.identity.identity_file}.sequence`;
+  const stateDirectory = path.dirname(config.identity.peer_identity_file);
+  // It belongs to the node ID, and has to go on when the identity changes.
+  const sequenceFile = config.identity.sequence_file
+    ?? path.join(stateDirectory, `${identity.nodeId}.sequence`);
   const advertisements = await Advertisements.create(identity, sequenceFile, config.node_keys);
   panCore.setSubsystem('advertisements', advertisements);
 
@@ -82,7 +94,7 @@ async function startNode(providedConfig = null) {
   advertisements.onOwnChange = () => routing.ownAdvertisementChanged();
   // If SuperActors here do not listen to other nodes, those need not send
   // anything, and need not even know that there are any.
-  const acceptFromOutside = config.superactors?.accept_from_outside ?? 'none';
+  const acceptFromOutside = config.superactors.accept_from_outside;
   const isWantedFromOutside = (groupId) => groupId !== CONTROL_GROUP_ID || acceptFromOutside !== 'none';
   panCore.setSubsystem('groupManager', await groupManager.initialize(config.group_manager, {
     onInterestStarted: (groupId) => {
@@ -96,22 +108,27 @@ async function startNode(providedConfig = null) {
       }
     }
   }));
-  const mayPingRemotely = createPingPermission(config.actor_server?.allow_remote_ping);
+  const mayPingRemotely = createPingPermission(config.actors);
   panCore.setSubsystem('forwarder', createForwarder(config.routing, { mayPingRemotely, acceptFromOutside }));
 
   log.info('🔒  Initializing actor auth manager...');
-  panCore.setSubsystem('actorAuthManager', await actorAuthManager.initialize(config.actor_auth_manager || {}));
+  panCore.setSubsystem('actorAuthManager', await actorAuthManager.initialize(config.actors));
 
   log.info('⚙  Initializing actor router...');
   panCore.setSubsystem('actorRouter', await actorRouter.initialize());
 
-  const access = new SuperActorAccess(config.superactors?.allowed ?? []);
-  const controlPlane = createControlPlane(identity, access, config.superactors);
+  const access = new SuperActorAccess(config.superactors.allowed);
+  const controlPlane = createControlPlane(identity.peerSide, access);
 
   // The servers come last. As soon as they listen, messages can arrive, and
   // everything above has to be ready for them.
   log.info('🌐 Initializing peer server...');
-  panCore.setSubsystem('nodeServer', await nodeServer.initialize(config.peer_server));
+  panCore.setSubsystem('nodeServer', await nodeServer.initialize(config.peer_server, {
+    peers: config.peers,
+    routingConfig: config.routing
+  }));
+  const { peerList } = panCore.use('nodeServer');
+  advertisements.mayBelieve = (nodeId, urn) => peerList.mayBelieve(nodeId, urn);
   log.info('✅ Peer server ready');
 
   log.info('🌐 Initializing actor server...');
@@ -119,7 +136,7 @@ async function startNode(providedConfig = null) {
   log.info('✅ Actor server ready');
 
   panCore.setSubsystem('superActorServer', await superActorServer.initialize(config.superactors, {
-    defaultSocketFile: path.join(path.dirname(config.identity.identity_file), 'superactor.sock'),
+    defaultSocketFile: path.join(stateDirectory, 'superactor.sock'),
     access,
     controlPlane
   }));
@@ -134,21 +151,50 @@ async function startNode(providedConfig = null) {
 }
 
 /** Prepares everything that carries out the commands of SuperActors. */
-function createControlPlane(identity, access, config) {
+function createControlPlane(identity, access) {
+  const { superactors } = liveConfig.current;
   const controlPlane = new ControlPlane({ identity, access });
-  const admitCommands = new AdmitCommands({ controlPlane, answerSeconds: config?.answer_timeout ?? 5 });
+  const admitCommands = new AdmitCommands({ controlPlane, config: superactors });
   panCore.setSubsystem('admitCommands', admitCommands);
   controlPlane.addHandler(admitCommands);
   controlPlane.addHandler(new PeerCommands());
+  controlPlane.addHandler(new LimitCommands(liveConfig));
 
   // Not a mistake for certain. It may be meant for a newer version of the node.
-  for (const { urn, purposes } of config?.allowed ?? []) {
+  for (const { urn, purposes } of superactors.allowed) {
     const unknown = purposes.filter((purpose) => !controlPlane.hasPurpose(purpose));
     if (unknown.length > 0) {
       log.warn(`[superactor] This node does not know these purposes of ${urn}: ${unknown.join(', ')}`);
     }
   }
   return controlPlane;
+}
+
+/**
+ * Reads the configuration files again, and uses what has changed. Nobody loses a
+ * connection because of that, except whom the operator has removed from a list.
+ *
+ * If there is a mistake in the files, nothing changes at all.
+ */
+function reloadConfig() {
+  let result;
+  try {
+    result = liveConfig.reload(loadConfig());
+  } catch (err) {
+    log.error(`❌ Keeping the current settings. ${err.message}`);
+    return;
+  }
+
+  // Most parts look up their settings when they need them. These have to act.
+  setLogLevel(liveConfig.current.logging.log_level);
+  panCore.use('nodeServer').peerList.update();
+  panCore.use('superActorServer').updateAccess();
+
+  const { changed, waiting } = result;
+  log.info(`🔄 Read the configuration again. Changed: ${changed.join(', ') || 'nothing'}`);
+  if (waiting.length > 0) {
+    log.warn(`⚠️  These changes need a restart: ${waiting.join(', ')}`);
+  }
 }
 
 /**
@@ -229,11 +275,15 @@ async function runProgram() {
   process.on('SIGTERM', stopProgram);
   process.on('SIGINT', stopProgram);
 
-  // Renews what protects messages to this node: its encryption key, and its
-  // certificate if there is a new one. The configuration is not read again.
+  // Reads all files again: the configuration, and the certificate if there is a
+  // new one. It also replaces the encryption key of this node.
   process.on('SIGHUP', () => {
-    panCore.use('certificate')?.reload();
-    panCore.use('advertisements')?.replaceKey();
+    if (!nodeStarted) {
+      return;
+    }
+    reloadConfig();
+    panCore.use('certificate').reload();
+    panCore.use('advertisements').replaceKey();
   });
 
   try {

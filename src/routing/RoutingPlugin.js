@@ -15,6 +15,10 @@ class RoutingPlugin {
      * @param {string} host.nodeId - This node.
      * @param {(link: PeerLink, bytes: Uint8Array) => void} host.sendRoutingMessage
      *   Sends something to the same plugin of a directly connected node.
+     * @param {(nodeIds: Iterable<string>) => void} host.routesLost - A node routing
+     *   plugin calls this when a peer that had a route to these nodes no longer
+     *   has it, or is gone. Messages to them may then wait a moment for a new one.
+     *   Whether there is another route already does not matter.
      */
     constructor(host) {
         this.host = host;
@@ -45,7 +49,8 @@ class RoutingPlugin {
 export class NodeRoutingPlugin extends RoutingPlugin {
     /**
      * Returns the link that leads to a node, or null. It must never return
-     * `except`, which is where the packet came from.
+     * `except`, which is where the packet came from. The core looks here again
+     * whenever a peer has connected, or has sent a routing message.
      */
     connectionForNode(nodeId, except) {
         return null;
@@ -56,6 +61,9 @@ export class NodeRoutingPlugin extends RoutingPlugin {
 
     /** This node has a new advertisement (see Advertisements.js). */
     onOwnAdvertisement() {}
+
+    /** We may believe the advertisements of other nodes now than before. */
+    onKnownNodesChanged() {}
 }
 
 export class GroupRoutingPlugin extends RoutingPlugin {
